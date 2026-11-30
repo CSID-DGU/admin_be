@@ -16,6 +16,7 @@ import DGU_AI_LAB.admin_be.domain.users.entity.User;
 import DGU_AI_LAB.admin_be.domain.users.repository.UserRepository;
 import DGU_AI_LAB.admin_be.error.ErrorCode;
 import DGU_AI_LAB.admin_be.error.exception.BusinessException;
+import DGU_AI_LAB.admin_be.global.cluster.ClusterId;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +24,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * 관리자 테스트 Pod 간편 생성. 노드마다 테스트 신청 한 건을 PENDING으로 만들어 두면
@@ -37,8 +37,6 @@ public class AdminTestPodService {
 
     static final String PURPOSE = "관리자 테스트 Pod";
     static final long EXPIRES_IN_DAYS = 1;
-    /** 테스트 Pod를 만들지 않는 서버. 노드를 직접 골라도 제외한다(운영 지시: LAB에는 발급하지 않음). */
-    static final Set<String> EXCLUDED_SERVERS = Set.of("LAB");
 
     private final UserRepository userRepository;
     private final NodeRepository nodeRepository;
@@ -51,6 +49,7 @@ public class AdminTestPodService {
     /** @return 만든 신청 번호들 */
     @Transactional
     public List<Long> create(Long adminUserId, TestPodCreateRequestDTO dto) {
+        String clusterId = canonicalCluster(dto.clusterId());
         User admin = userRepository.findByIdForUpdate(adminUserId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         if (admin.getUbuntuUsername() == null || admin.getUbuntuUsername().isBlank()) {
@@ -58,11 +57,11 @@ public class AdminTestPodService {
         }
         ContainerImage image = containerImageRepository.findById(dto.imageId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        List<Node> nodes = targetNodes(dto);
+        List<Node> nodes = targetNodes(dto, clusterId);
         if (nodes.isEmpty()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
-        List<Group> groups = chosenGroups(dto);
+        List<Group> groups = chosenGroups(dto, clusterId);
         // Pod가 만들어지면 고른 그룹에 속하게 된다 — 지금 속한 그룹과 합쳐 한도를 넘으면 받지 않는다(일반 신청과 같은 검사).
         groupMembershipPolicy.requireRoomFor(admin, groups);
         List<Integer> ports = dto.internalPorts() == null ? List.of() : dto.internalPorts().stream().distinct().toList();
@@ -83,9 +82,14 @@ public class AdminTestPodService {
     }
 
     /** 승인 대기 그룹은 그 그룹을 고른 마지막 신청이 거절되면 지워지므로, 지우는 쪽과 엇갈리지 않게 그룹 행을 잠그고 읽는다. */
-    private List<Group> chosenGroups(TestPodCreateRequestDTO dto) {
+    private List<Group> chosenGroups(TestPodCreateRequestDTO dto, String clusterId) {
         if (dto.groupIds() == null || dto.groupIds().isEmpty()) {
             return List.of();
+        }
+        // 공유 그룹 원장은 FARM 전용이다. LAB Config Server에는 그룹 동기화가 비활성화되어 있으므로
+        // 조용히 무시하지 않고 요청 자체를 거절해 두 클러스터의 계정 상태가 어긋나지 않게 한다.
+        if (!"FARM".equals(clusterId)) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
         var ids = new LinkedHashSet<>(dto.groupIds());
         List<Group> groups = groupRepository.findAllByIdForUpdate(ids);
@@ -95,14 +99,30 @@ public class AdminTestPodService {
         return groups;
     }
 
-    private List<Node> targetNodes(TestPodCreateRequestDTO dto) {
+    private List<Node> targetNodes(TestPodCreateRequestDTO dto, String clusterId) {
+        boolean explicitNodes = dto.nodeIds() != null && !dto.nodeIds().isEmpty();
         List<Node> nodes = dto.nodeIds() == null || dto.nodeIds().isEmpty()
                 ? nodeRepository.findAll()
                 : nodeRepository.findAllById(dto.nodeIds());
+        if (explicitNodes && nodes.size() != new LinkedHashSet<>(dto.nodeIds()).size()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        if (explicitNodes && nodes.stream().anyMatch(n -> !clusterId.equals(canonicalCluster(
+                n.getResourceGroup().getServerName())))) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
+        }
         boolean allGroups = dto.resourceGroupIds() == null || dto.resourceGroupIds().isEmpty();
         return nodes.stream()
-                .filter(n -> !EXCLUDED_SERVERS.contains(n.getResourceGroup().getServerName()))
+                .filter(n -> clusterId.equals(canonicalCluster(n.getResourceGroup().getServerName())))
                 .filter(n -> allGroups || dto.resourceGroupIds().contains(n.getResourceGroup().getRsgroupId()))
                 .toList();
+    }
+
+    private static String canonicalCluster(String clusterId) {
+        try {
+            return ClusterId.canonical(clusterId);
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
+        }
     }
 }

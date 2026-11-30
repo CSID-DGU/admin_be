@@ -9,6 +9,8 @@ import lombok.Builder;
 public record NodeResponseDTO(
         @Schema(description = "노드 ID", example = "farm1")
         String nodeId,
+        @Schema(description = "노드가 속한 클러스터", example = "LAB")
+        String serverName,
         @Schema(description = "소속 리소스 그룹명", example = "3090ti")
         String resourceGroupName,
         @Schema(description = "메모리 크기(GB)", example = "128")
@@ -21,6 +23,7 @@ public record NodeResponseDTO(
     public static NodeResponseDTO fromEntity(Node node) {
         return NodeResponseDTO.builder()
                 .nodeId(node.getNodeId())
+                .serverName(node.getResourceGroup().getServerName())
                 .resourceGroupName(node.getResourceGroup().getResourceGroupName())
                 .memorySizeGB(node.getMemorySizeGB())
                 .cpuCoreCount(node.getCpuCoreCount())

@@ -3,7 +3,9 @@ package DGU_AI_LAB.admin_be.domain.requests.dto.request;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
@@ -11,6 +13,11 @@ import java.util.List;
 
 @Schema(description = "관리자 테스트 Pod 간편 생성 요청")
 public record TestPodCreateRequestDTO(
+        @Schema(description = "대상 클러스터", example = "LAB", allowableValues = {"FARM", "LAB"})
+        @NotBlank(message = "대상 클러스터는 필수입니다.")
+        @Pattern(regexp = "(?i)FARM|LAB", message = "대상 클러스터는 FARM 또는 LAB이어야 합니다.")
+        String clusterId,
+
         @Schema(description = "컨테이너 이미지 ID", example = "1")
         @NotNull(message = "이미지 ID는 필수입니다.")
         Long imageId,
