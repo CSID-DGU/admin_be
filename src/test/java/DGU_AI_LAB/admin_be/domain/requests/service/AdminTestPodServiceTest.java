@@ -77,7 +77,7 @@ class AdminTestPodServiceTest {
     void 기본은_모든_노드마다_PENDING_테스트_신청을_만든다() {
         givenBase(List.of(node("farm1", rg1), node("farm2", rg2)));
 
-        service.create(1L, new TestPodCreateRequestDTO(9L, null, null, List.of(3000, 3000), null));
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, List.of(3000, 3000), null));
 
         ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
         verify(requests, times(2)).saveAndFlush(cap.capture());
@@ -94,7 +94,7 @@ class AdminTestPodServiceTest {
     void 리소스_그룹으로_좁힌다() {
         givenBase(List.of(node("farm1", rg1), node("farm2", rg2)));
 
-        service.create(1L, new TestPodCreateRequestDTO(9L, List.of(2), null, null, null));
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, List.of(2), null, null, null));
 
         verify(requests, times(1)).saveAndFlush(any(Request.class));
         verify(ports, never()).createPortRequest(any(), any(), any(), any());
@@ -104,25 +104,37 @@ class AdminTestPodServiceTest {
     void 대상_노드가_없으면_거절한다() {
         givenBase(List.of());
 
-        assertThatThrownBy(() -> service.create(1L, new TestPodCreateRequestDTO(9L, null, null, null, null)))
+        assertThatThrownBy(() -> service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, null)))
                 .isInstanceOf(BusinessException.class);
         verify(requests, never()).saveAndFlush(any(Request.class));
     }
 
     @Test
-    void LAB_노드는_전체_선택에서도_직접_골라도_제외한다() {
+    void 요청한_클러스터의_노드만_만든다() {
         Node farm1 = node("farm1", rg1);
         Node lab1 = node("lab1", lab);
         givenBase(List.of(farm1, lab1));
         when(nodes.findAllById(List.of("lab1"))).thenReturn(List.of(lab1));
 
-        service.create(1L, new TestPodCreateRequestDTO(9L, null, null, null, null));
-        ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
-        verify(requests, times(1)).saveAndFlush(cap.capture());
-        assertThat(cap.getValue().getPinnedNode()).isEqualTo("farm1");
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, null));
+        service.create(1L, new TestPodCreateRequestDTO("lab", 9L, null, List.of("lab1"), null, null));
 
-        assertThatThrownBy(() -> service.create(1L, new TestPodCreateRequestDTO(9L, null, List.of("lab1"), null, null)))
+        ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
+        verify(requests, times(2)).saveAndFlush(cap.capture());
+        assertThat(cap.getAllValues()).extracting(Request::getPinnedNode).containsExactly("farm1", "lab1");
+        assertThat(cap.getAllValues()).extracting(Request::getServerName).containsExactly("FARM", "LAB");
+    }
+
+    @Test
+    void 명시한_노드가_다른_클러스터면_거절한다() {
+        Node lab1 = node("lab1", lab);
+        givenBase(List.of(lab1));
+        when(nodes.findAllById(List.of("lab1"))).thenReturn(List.of(lab1));
+
+        assertThatThrownBy(() -> service.create(1L,
+                new TestPodCreateRequestDTO("FARM", 9L, null, List.of("lab1"), null, null)))
                 .isInstanceOf(BusinessException.class);
+        verify(requests, never()).saveAndFlush(any(Request.class));
     }
 
     private Group group(long id) {
@@ -138,7 +150,7 @@ class AdminTestPodServiceTest {
         Group g4 = group(4L);
         when(groups.findAllByIdForUpdate(any())).thenReturn(List.of(g3, g4));
 
-        service.create(1L, new TestPodCreateRequestDTO(9L, null, null, null, List.of(3L, 4L, 3L)));
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, List.of(3L, 4L, 3L)));
 
         ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
         verify(requests, times(2)).saveAndFlush(cap.capture());
@@ -151,7 +163,7 @@ class AdminTestPodServiceTest {
     void 그룹을_고르지_않으면_그룹을_읽지_않고_신청에도_붙이지_않는다() {
         givenBase(List.of(node("farm1", rg1)));
 
-        service.create(1L, new TestPodCreateRequestDTO(9L, null, null, null, List.of()));
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, List.of()));
 
         ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
         verify(requests).saveAndFlush(cap.capture());
@@ -165,7 +177,7 @@ class AdminTestPodServiceTest {
         Group g3 = group(3L); // when(...) 안에서 다른 mock을 만들면 스텁이 끊긴다
         when(groups.findAllByIdForUpdate(any())).thenReturn(List.of(g3));
 
-        assertThatThrownBy(() -> service.create(1L, new TestPodCreateRequestDTO(9L, null, null, null, List.of(3L, 99L))))
+        assertThatThrownBy(() -> service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, List.of(3L, 99L))))
                 .isInstanceOf(BusinessException.class);
         verify(requests, never()).saveAndFlush(any(Request.class));
     }
@@ -177,8 +189,19 @@ class AdminTestPodServiceTest {
         when(groups.findAllByIdForUpdate(any())).thenReturn(List.of(g3));
         doThrow(new BusinessException(ErrorCode.GROUP_LIMIT_EXCEEDED)).when(groupPolicy).requireRoomFor(any(), any());
 
-        assertThatThrownBy(() -> service.create(1L, new TestPodCreateRequestDTO(9L, null, null, null, List.of(3L))))
+        assertThatThrownBy(() -> service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, List.of(3L))))
                 .isInstanceOf(BusinessException.class);
+        verify(requests, never()).saveAndFlush(any(Request.class));
+    }
+
+    @Test
+    void LAB에는_FARM_공유그룹을_보내지_않는다() {
+        givenBase(List.of(node("lab1", lab)));
+
+        assertThatThrownBy(() -> service.create(1L,
+                new TestPodCreateRequestDTO("LAB", 9L, null, null, null, List.of(3L))))
+                .isInstanceOf(BusinessException.class);
+        verify(groups, never()).findAllByIdForUpdate(any());
         verify(requests, never()).saveAndFlush(any(Request.class));
     }
 }
