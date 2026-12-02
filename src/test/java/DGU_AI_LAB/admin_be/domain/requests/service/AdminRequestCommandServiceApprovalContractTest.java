@@ -17,6 +17,8 @@ import DGU_AI_LAB.admin_be.domain.pod.repository.PodExternalPortRepository;
 import DGU_AI_LAB.admin_be.domain.portRequests.service.PortRequestService;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApproveRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ProvisionRegisterRequestDTO;
+import DGU_AI_LAB.admin_be.domain.requests.entity.ProvisionApprovalIdentity;
+import DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Request;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
 import DGU_AI_LAB.admin_be.domain.requests.repository.ChangeRequestRepository;
@@ -44,6 +46,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
 import java.util.LinkedHashSet;
+import java.util.List;
+import static org.mockito.ArgumentMatchers.anyLong;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -126,6 +130,16 @@ class AdminRequestCommandServiceApprovalContractTest {
      */
     private Request approvableRequest(Long requestId) {
         Request request = mock(Request.class);
+        var intent = new java.util.concurrent.atomic.AtomicReference<ProvisionApprovalIdentity>();
+        var generation = new java.util.concurrent.atomic.AtomicReference<Long>();
+        org.mockito.Mockito.lenient().when(request.getJobId()).thenReturn(null);
+        org.mockito.Mockito.lenient().when(request.getPendingApprovalIdentity()).thenAnswer(call -> intent.get());
+        org.mockito.Mockito.lenient().when(request.getApprovalRetryAfterJobId()).thenAnswer(call -> generation.get());
+        org.mockito.Mockito.lenient().doAnswer(call -> {
+            intent.set(call.getArgument(0));
+            generation.set(call.getArgument(1));
+            return null;
+        }).when(request).expectApproval(any(), any());
         when(request.getRequestId()).thenReturn(requestId);
         when(request.getStatus()).thenReturn(Status.PENDING, Status.PROCESSING);
         when(request.getUbuntuUsername()).thenReturn("testuser");
@@ -224,8 +238,99 @@ class AdminRequestCommandServiceApprovalContractTest {
 
     }
 
+    private ApproveRequestDTO recoveredApprovalRequest(long id) {
+        when(mockUser.ubuntuUidOn("FARM")).thenReturn(null);
+        when(mockUser.ubuntuGidOn("FARM")).thenReturn(null);
+        return new ApproveRequestDTO(id, 1L, 1, null, 9L, new ExistingHome(10104L, 10103L, "testgroup"));
+    }
+
+    @Test
+    void completedStrictJobIsCorrelatedAndLeftForTheNormalPoller() {
+        long id = 489L;
+        Request request = approvableRequest(id);
+        var dto = recoveredApprovalRequest(id);
+        var expected = new java.util.concurrent.atomic.AtomicReference<ProvisionApprovalIdentity>();
+        when(jobClient.registerProvision(anyString(), any())).thenAnswer(call -> {
+            expected.set(call.<ProvisionRegisterRequestDTO>getArgument(1).approvalIdentity());
+            throw new BusinessException(ErrorCode.POD_CREATION_FAILED);
+        });
+        when(jobClient.getResult("FARM", "provision", id)).thenAnswer(call -> new JobResultResponseDTO(
+                String.valueOf(id), "provision", 83L, "SUCCESS", null, null,
+                new JobResultResponseDTO.Result(10104L, 10103L, "pod", "node", List.of()), "testuser", expected.get(), null, null));
+
+        service.approveRequest(dto);
+
+        verify(request).expectApproval(expected.get(), null);
+        verify(request).recordJob(83L);
+        verify(request, never()).revertToPending();
+    }
+
+    @Test
+    void priorSuccessWithoutMatchingUidGidDoesNotAdoptOrReopenTheRequest() {
+        long id = 490L;
+        Request request = approvableRequest(id);
+        var dto = recoveredApprovalRequest(id);
+        doThrow(new BusinessException(ErrorCode.POD_CREATION_FAILED)).when(jobClient).registerProvision(anyString(), any());
+        when(jobClient.getResult("FARM", "provision", id)).thenReturn(new JobResultResponseDTO(
+                String.valueOf(id), "provision", 22L, "SUCCESS", null, null, null, "testuser", null, null, null));
+
+        assertThatThrownBy(() -> service.approveRequest(dto)).isInstanceOf(BusinessException.class);
+        verify(request, never()).revertToPending();
+        verify(request, never()).recordJob(anyLong());
+    }
+
+    @Test
+    void administratorReapprovalAfterSafeFailurePassesPriorJobWithoutExtraInput() {
+        long id = 492L;
+        Request request = approvableRequest(id);
+        when(request.getApproval()).thenReturn(new Request.ProvisionApproval(null, null, 65L));
+        when(jobClient.registerProvision(anyString(), any())).thenReturn(88L);
+        service.approveRequest(recoveredApprovalRequest(id));
+
+        var wire = ArgumentCaptor.forClass(ProvisionRegisterRequestDTO.class);
+        verify(jobClient).registerProvision(eq("FARM"), wire.capture());
+        assertThat(wire.getValue().retryAfterJobId()).isEqualTo(65L);
+        verify(request).expectApproval(wire.getValue().approvalIdentity(), 65L);
+        verify(request).recordJob(88L);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void delayedResponseFromFirstApprovalNeverChangesANewerGeneration(boolean rejected) {
+        long id = 493L;
+        Request request = approvableRequest(id);
+        var dto = recoveredApprovalRequest(id);
+        when(jobClient.registerProvision(anyString(), any())).thenAnswer(call -> {
+            var original = call.<ProvisionRegisterRequestDTO>getArgument(1);
+            request.expectApproval(original.approvalIdentity(), 90L);
+            if (rejected) throw new BusinessException(ErrorCode.APPROVAL_IDENTITY_CONFLICT);
+            return 45L;
+        });
+        if (rejected) {
+            assertThatThrownBy(() -> service.approveRequest(dto)).isInstanceOf(BusinessException.class);
+        } else {
+            service.approveRequest(dto);
+        }
+        verify(request, never()).recordJob(45L);
+        verify(request, never()).revertToPending();
+    }
+
+    @Test
+    void explicitDifferentApprovalNeverLooksUpAnOlderSuccessfulResult() {
+        long id = 491L;
+        Request request = approvableRequest(id);
+        var dto = recoveredApprovalRequest(id);
+        doThrow(new BusinessException(ErrorCode.APPROVAL_IDENTITY_CONFLICT)).when(jobClient).registerProvision(anyString(), any());
+
+        assertThatThrownBy(() -> service.approveRequest(dto)).isInstanceOf(BusinessException.class);
+        verify(jobClient, never()).getResult(anyString(), anyString(), anyLong());
+        verify(request).revertToPending();
+        verify(request, never()).recordJob(anyLong());
+    }
+
     @Test
     void verifiedExistingHomeRequiresItsOwnerAndDistinctPrimaryGroup() {
+        when(jobClient.registerProvision(anyString(), any())).thenReturn(23L);
         approvableRequest(401L);
         when(mockUser.ubuntuUidOn("FARM")).thenReturn(null);
         when(mockUser.ubuntuGidOn("FARM")).thenReturn(null);
@@ -244,6 +349,7 @@ class AdminRequestCommandServiceApprovalContractTest {
 
     @Test
     void verifiedActiveAccountIsNeverRecreated() {
+        when(jobClient.registerProvision(anyString(), any())).thenReturn(23L);
         approvableRequest(402L);
         when(mockUser.hasUbuntuAccount("FARM")).thenReturn(true);
         when(mockUser.ubuntuUidOn("FARM")).thenReturn(20006L);

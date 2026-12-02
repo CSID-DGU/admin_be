@@ -98,7 +98,13 @@ public class RequestSchedulerService {
         String phase;
         try {
             JobResultResponseDTO job = jobClient.getResult(request.getServerName(), JobResults.KIND_PROVISION, requestId);
+            if (request.getPendingApprovalIdentity() != null && !JobResults.PHASE_NONE.equals(job.phase())
+                    && !job.matchesApproval(requestId, request.getUbuntuUsername(), request.getPendingApprovalIdentity(), request.getApprovalRetryAfterJobId())) {
+                return;
+            }
             // 자원을 남긴 실패(DEGRADED)는 되돌리면 안 되므로 결과 불명과 같이 취급한다.
+            // 엄격 승인의 모든 FAIL은 원래 작업을 대조한 생성 폴러가 안전한 실패 번호까지 함께 복원한다.
+            if (request.getPendingApprovalIdentity() != null && JobResults.PHASE_FAIL.equals(job.phase())) return;
             phase = JobResults.isDegraded(job) ? JobResults.ERROR_DEGRADED : job.phase();
         } catch (Exception e) {
             log.warn("🔧 [재조정] 생성 작업 상태를 조회하지 못해 PROCESSING 요청을 그대로 둔다: requestId={}", requestId, e);

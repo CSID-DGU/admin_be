@@ -137,6 +137,7 @@ class AdminRequestCommandServiceTest {
     /** 공통 Request mock 설정 */
     private Request buildMockedRequest(Long requestId) {
         Request request = mock(Request.class);
+        org.mockito.Mockito.lenient().when(request.getJobId()).thenReturn(null);
         when(request.getRequestId()).thenReturn(requestId);
         // 1단계(승인 시작)에서는 PENDING을 확인하고, 3단계(외부 호출 완료 후 DB 반영)에서는
         // markAsProcessing()으로 바뀐 PROCESSING을 재확인한다. mock이라 실제로 상태가
@@ -621,7 +622,7 @@ class AdminRequestCommandServiceTest {
             doThrow(new BusinessException(ErrorCode.POD_CREATION_FAILED))
                     .when(jobClient).registerProvision(any(String.class), any());
             when(jobClient.getResult("FARM", JobResults.KIND_PROVISION, requestId))
-                    .thenReturn(job("START", null, 77L));
+                    .thenReturn(new JobResultResponseDTO(requestId.toString(), "provision", 77L, "START", null, null, null));
 
             service.approveRequest(new ApproveRequestDTO(requestId, 1L, 1, null));
 
@@ -637,7 +638,7 @@ class AdminRequestCommandServiceTest {
             doThrow(new BusinessException(ErrorCode.POD_CREATION_FAILED))
                     .when(jobClient).registerProvision(any(String.class), any());
             when(jobClient.getResult("FARM", JobResults.KIND_PROVISION, requestId))
-                    .thenReturn(job("RETRY", null, 78L));
+                    .thenReturn(new JobResultResponseDTO(requestId.toString(), "provision", 78L, "RETRY", null, null, null));
 
             service.approveRequest(new ApproveRequestDTO(requestId, 1L, 1, null));
 

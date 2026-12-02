@@ -32,12 +32,33 @@ public class ProvisionJobPoller extends JobResultPoller {
     }
 
     @Override
+    protected boolean acceptsResult(Request request, JobResultResponseDTO result) {
+        if (request.getPendingApprovalIdentity() == null) {
+            // 기존 요청이나 일반 등록도 확인된 작업 번호가 있으면 원래 폴링 경로를 사용한다.
+            if (request.getJobId() != null || result == null) return true;
+            if (result.username() != null || result.approvalIdentity() != null) {
+                return result.matchesApproval(request.getRequestId(), request.getUbuntuUsername(), null, null);
+            }
+            // 발급한 작업 번호와 소유자 모두 모르는 과거 SUCCESS는 이 신청에 적용하지 않는다.
+            return !JobResults.PHASE_SUCCESS.equals(result.phase());
+        }
+        if (result == null || !result.matchesApproval(request.getRequestId(), request.getUbuntuUsername(), request.getPendingApprovalIdentity(), request.getApprovalRetryAfterJobId())) {
+            return false;
+        }
+        return request.getJobId() != null || adminRequestCommandService.recoverStrictJobId(request.getRequestId(), result);
+    }
+
+    @Override
     protected void onSuccess(Request request, JobResultResponseDTO result) {
         adminRequestCommandService.completeApprovalJob(request.getRequestId(), result.result());
     }
 
     @Override
     protected void onFailure(Request request, JobResultResponseDTO result) {
+        if (request.getPendingApprovalIdentity() != null && !Boolean.TRUE.equals(result.approvalRetrySafe())) {
+            adminRequestCommandService.reportDegradedApprovalJob(request.getRequestId(), result);
+            return;
+        }
         adminRequestCommandService.failApprovalJob(request.getRequestId(), result);
     }
 
@@ -47,7 +68,11 @@ public class ProvisionJobPoller extends JobResultPoller {
      */
     @Override
     protected void onUnresolved(Request request, JobResultResponseDTO result) {
-        if (JobResults.isDegraded(result)) {
+        if (request.getPendingApprovalIdentity() != null && JobResults.PHASE_FAIL.equals(result.phase())
+                && Boolean.TRUE.equals(result.approvalRetrySafe())) {
+            // 읽기 전용 사전 검사에서만 재시도를 소진한 FAIL도 Config가 안전하다고 확인할 수 있다.
+            adminRequestCommandService.failApprovalJob(request.getRequestId(), result);
+        } else if (JobResults.isDegraded(result)) {
             adminRequestCommandService.reportDegradedApprovalJob(request.getRequestId(), result);
         } else {
             adminRequestCommandService.reportUnknownApprovalJob(request.getRequestId(), result);
