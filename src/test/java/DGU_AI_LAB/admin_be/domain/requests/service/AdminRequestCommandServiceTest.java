@@ -621,7 +621,7 @@ class AdminRequestCommandServiceTest {
             doThrow(new BusinessException(ErrorCode.POD_CREATION_FAILED))
                     .when(jobClient).registerProvision(any(String.class), any());
             when(jobClient.getResult("FARM", JobResults.KIND_PROVISION, requestId))
-                    .thenReturn(job("START", null, 77L));
+                    .thenReturn(new JobResultResponseDTO(requestId.toString(), "provision", 77L, "START", null, null, null));
 
             service.approveRequest(new ApproveRequestDTO(requestId, 1L, 1, null));
 
@@ -637,7 +637,7 @@ class AdminRequestCommandServiceTest {
             doThrow(new BusinessException(ErrorCode.POD_CREATION_FAILED))
                     .when(jobClient).registerProvision(any(String.class), any());
             when(jobClient.getResult("FARM", JobResults.KIND_PROVISION, requestId))
-                    .thenReturn(job("RETRY", null, 78L));
+                    .thenReturn(new JobResultResponseDTO(requestId.toString(), "provision", 78L, "RETRY", null, null, null));
 
             service.approveRequest(new ApproveRequestDTO(requestId, 1L, 1, null));
 

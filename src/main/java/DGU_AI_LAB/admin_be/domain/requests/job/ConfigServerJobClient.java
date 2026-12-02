@@ -132,6 +132,9 @@ public class ConfigServerJobClient implements JobClient {
         if (clusterMismatch != null) {
             return clusterMismatch;
         }
+        if (status == HttpStatus.CONFLICT && body.contains("\"APPROVAL_IDENTITY_CONFLICT\"")) {
+            return new BusinessException(ErrorCode.APPROVAL_IDENTITY_CONFLICT);
+        }
         if (status == HttpStatus.CONFLICT) {
             return new BusinessException("이미 처리 중인 작업이 있습니다: " + body,
                     ErrorCode.INVALID_REQUEST_STATUS);

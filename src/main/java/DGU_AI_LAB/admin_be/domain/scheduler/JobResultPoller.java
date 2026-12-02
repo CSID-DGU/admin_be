@@ -83,7 +83,7 @@ public abstract class JobResultPoller {
                 log.warn("{} 작업 결과 조회 실패 - 다음 바퀴에 다시 본다: requestId={}", kind, requestId, e);
                 continue;
             }
-            if (JobResults.isFromOtherJob(request.getJobId(), result)) {
+            if (JobResults.isFromOtherJob(request.getJobId(), result) || !acceptsResult(request, result)) {
                 continue;
             }
             try {
@@ -102,6 +102,10 @@ public abstract class JobResultPoller {
             }
         }
         recheckAfter.keySet().retainAll(watchedJobs);
+    }
+
+    protected boolean acceptsResult(Request request, JobResultResponseDTO result) {
+        return true;
     }
 
     /** @return 결과가 미해결(DEGRADED·UNKNOWN)이라 신청을 그대로 두었는가 */

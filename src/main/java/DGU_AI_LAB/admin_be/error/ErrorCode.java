@@ -192,6 +192,7 @@ public enum ErrorCode {
     /**
      * Pod Error
      */
+    APPROVAL_IDENTITY_CONFLICT(HttpStatus.CONFLICT, "기존에 등록된 작업의 승인 정보가 이번 요청과 다릅니다."),
     POD_CREATION_FAILED(HttpStatus.BAD_GATEWAY, "Pod 생성 API 요청에 실패했습니다."),
     POD_DELETION_FAILED(HttpStatus.BAD_GATEWAY, "Pod 삭제 API 요청에 실패했습니다."),
     // 인프라 서버(config-server)가 요청 내용 때문에 거절했다(4xx). 서버 장애(502)와 구분한다.
