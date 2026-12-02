@@ -150,9 +150,25 @@ public class Request extends BaseTimeEntity {
         }
     }
 
+    private static final String TEST_RETRY_PREFIX = "테스트 Pod 자동 생성 재시도: ";
+
+    public void recordTestRetryReason(String reason) {
+        if (test && status == Status.PENDING) {
+            this.adminComment = TEST_RETRY_PREFIX + reason;
+        }
+    }
+
+    public String lastTestRetryReason() {
+        return test && adminComment != null && adminComment.startsWith(TEST_RETRY_PREFIX)
+                ? adminComment.substring(TEST_RETRY_PREFIX.length()) : null;
+    }
+
     public void markAsProcessing() {
         transitionTo(Status.PROCESSING, "대기 중인 신청만 승인할 수 있습니다.");
         this.jobId = null;
+        if (lastTestRetryReason() != null) {
+            this.adminComment = null;
+        }
     }
 
     public void recordJob(Long jobId) {

@@ -2,7 +2,6 @@ package DGU_AI_LAB.admin_be.domain.requests.service;
 
 import DGU_AI_LAB.admin_be.domain.containerImage.entity.ContainerImage;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApproveRequestDTO;
-import DGU_AI_LAB.admin_be.domain.requests.dto.request.RejectRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Request;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
 import DGU_AI_LAB.admin_be.domain.requests.repository.RequestRepository;
@@ -14,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -37,6 +37,12 @@ class TestPodApprovalQueueTest {
         when(r.getContainerImage()).thenReturn(img);
         when(r.getResourceGroup()).thenReturn(rg);
         return r;
+    }
+
+    @Test
+    void 알_수_없는_원격_오류_본문을_사유로_노출하지_않는다() {
+        assertThat(TestPodFailureReason.fromJob("sensitive remote response"))
+                .isEqualTo("Config Server의 Pod 생성 작업이 실패했습니다.");
     }
 
     @Test
@@ -69,20 +75,21 @@ class TestPodApprovalQueueTest {
 
         queue.drain();
 
-        verify(commands).rejectRequest(any(RejectRequestDTO.class));
+        verify(commands).failPendingTestPod(eq(1L), anyString());
     }
 
     @Test
     void 재시도_한도를_넘으면_거절로_끝낸다() {
-        List<Request> waiting = List.of(req(1, 10));
-        when(requests.findAllByTestTrueAndStatusOrderByRequestIdAsc(Status.PENDING)).thenReturn(waiting);
+        Request request = req(1, 10);
+        when(request.lastTestRetryReason()).thenReturn("신청 설정 조회 실패");
+        when(requests.findAllByTestTrueAndStatusOrderByRequestIdAsc(Status.PENDING)).thenReturn(List.of(request));
 
         for (int i = 0; i <= TestPodApprovalQueue.MAX_ATTEMPTS; i++) {
             queue.drain();
         }
 
         verify(commands, times(TestPodApprovalQueue.MAX_ATTEMPTS)).approveRequest(any());
-        verify(commands).rejectRequest(any(RejectRequestDTO.class));
+        verify(commands).failPendingTestPod(1L, "테스트 Pod 생성 3회 실패 — 신청 설정 조회 실패");
     }
 
     @Test
@@ -94,18 +101,19 @@ class TestPodApprovalQueueTest {
         queue.drain();
 
         verify(commands, never()).approveRequest(any());
-        verify(commands).rejectRequest(any(RejectRequestDTO.class));
+        verify(commands).failPendingTestPod(eq(1L), anyString());
     }
 
     @Test
     void 일시_오류는_거절하지_않고_다음_주기에_다시_시도한다() {
         List<Request> waiting = List.of(req(1, 10));
         when(requests.findAllByTestTrueAndStatusOrderByRequestIdAsc(Status.PENDING)).thenReturn(waiting);
-        when(commands.approveRequest(any())).thenThrow(new BusinessException(ErrorCode.POD_CREATION_FAILED));
+        when(commands.approveRequest(any())).thenThrow(new BusinessException("sensitive upstream detail", ErrorCode.POD_CREATION_FAILED));
 
         queue.drain();
 
-        verify(commands, never()).rejectRequest(any(RejectRequestDTO.class));
+        verify(commands).recordTestRetryReasonIfPending(1L, ErrorCode.POD_CREATION_FAILED.getMessage());
+        verify(commands, never()).failPendingTestPod(anyLong(), anyString());
     }
 
     @Test
@@ -113,7 +121,7 @@ class TestPodApprovalQueueTest {
         List<Request> waiting = List.of(req(1, 10), req(2, 20));
         when(requests.findAllByTestTrueAndStatusOrderByRequestIdAsc(Status.PENDING)).thenReturn(waiting);
         when(commands.approveRequest(any())).thenThrow(new BusinessException(ErrorCode.USER_NOT_FOUND));
-        when(commands.rejectRequest(any(RejectRequestDTO.class))).thenThrow(new IllegalStateException("db"));
+        doThrow(new IllegalStateException("db")).when(commands).failPendingTestPod(anyLong(), anyString());
 
         queue.drain();
 

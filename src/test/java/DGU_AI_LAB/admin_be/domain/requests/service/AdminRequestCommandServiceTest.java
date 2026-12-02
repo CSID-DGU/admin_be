@@ -783,15 +783,17 @@ class AdminRequestCommandServiceTest {
             // Given
             Long requestId = 207L;
             Request request = processingRequest(requestId);
+            when(request.getJobId()).thenReturn(9L);
             JobResultResponseDTO result = new JobResultResponseDTO(
-                    String.valueOf(requestId), "provision", 9L, "FAIL", "KDC_FAILED", null, null);
+                    String.valueOf(requestId), "provision", 9L, "FAIL", "USER_CONFIG_FETCH_FAILED", null, null);
 
             // When
             service.failApprovalJob(requestId, result);
 
             // Then
             verify(request).revertToPending();
-            assertThat(Alerts.needsAction(alarmService)).filteredOn(alert -> alert.contains("KDC_FAILED")).hasSize(1);
+            assertThat(Alerts.needsAction(alarmService)).filteredOn(alert -> alert.contains("USER_CONFIG_FETCH_FAILED")).hasSize(1);
+            verify(request).recordTestRetryReason("Config Server가 Provi에서 신청 설정을 가져오지 못했습니다. (USER_CONFIG_FETCH_FAILED)");
         }
 
         @Test

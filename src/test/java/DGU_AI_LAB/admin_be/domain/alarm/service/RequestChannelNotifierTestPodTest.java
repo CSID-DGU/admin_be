@@ -41,6 +41,17 @@ class RequestChannelNotifierTestPodTest {
     }
 
     @Test
+    void 자동_생성_실패는_관리자_거절과_다른_제목으로_기록한다() {
+        Request r = request(true);
+        when(messages.get(eq("notification.admin.test-pod-failed"), any(), any(), any(), any()))
+                .thenReturn("테스트 Pod 생성 실패");
+
+        notifier.sendTestPodFailedNotification(r, "신청 설정 조회 실패");
+
+        verify(queue).webhook(eq("테스트 Pod 생성 실패"), eq("https://noti"), anyBoolean());
+    }
+
+    @Test
     void 테스트_신청의_거절_알림은_알림_기록_채널로만_간다() {
         Request r = request(true);
 

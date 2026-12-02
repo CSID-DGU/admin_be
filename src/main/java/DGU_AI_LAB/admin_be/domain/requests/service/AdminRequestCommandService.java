@@ -425,7 +425,7 @@ public class AdminRequestCommandService {
         String serverName = serverNameOf(requestId);
         alarmService.alertNeedsAction("notification.admin.approval.job-failed",
                 serverName, requestId, result.errorCode());
-        revertToPendingIfStillProcessing(requestId, serverName);
+        revertToPendingIfStillProcessing(requestId, serverName, result);
     }
 
     /**
@@ -498,12 +498,20 @@ public class AdminRequestCommandService {
      * 성공했지만 결과가 사라져 반영하지 못한 신청은 갇혀 있으므로 거절을 허용한다.
      */
     public SaveRequestResponseDTO rejectRequest(RejectRequestDTO dto) {
+        return rejectRequest(dto, false);
+    }
+
+    public void failPendingTestPod(Long requestId, String reason) {
+        rejectRequest(new RejectRequestDTO(requestId, reason), true);
+    }
+
+    private SaveRequestResponseDTO rejectRequest(RejectRequestDTO dto, boolean automaticTestFailure) {
         Long requestId = dto.requestId();
         Status current = new TransactionTemplate(transactionManager).execute(status ->
                 requestRepository.findById(requestId)
                         .map(Request::getStatus)
                         .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND)));
-        if (current == Status.PROCESSING) {
+        if (!automaticTestFailure && current == Status.PROCESSING) {
             ensureProvisionJobFinished(requestId);
         }
 
@@ -511,6 +519,9 @@ public class AdminRequestCommandService {
             // 행 잠금 + 상태 재확인: 위 조회 뒤에 폴러가 승인을 확정했다면 FULFILLED가 되어 여기서 막힌다.
             Request request = requestRepository.findByIdForUpdate(requestId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+            if (automaticTestFailure && (!request.isTest() || request.getStatus() != Status.PENDING)) {
+                throw new BusinessException(ErrorCode.INVALID_REQUEST_STATUS);
+            }
             if (request.getStatus() != Status.PENDING && request.getStatus() != Status.PROCESSING) {
                 throw new BusinessException(ErrorCode.INVALID_REQUEST_STATUS);
             }
@@ -522,7 +533,11 @@ public class AdminRequestCommandService {
         });
         Request rejected = rejection.request();
         AfterCommit.run("거절 안내 메일·신청서 채널 알림, 요청 ID " + requestId, () -> {
-            requestChannelNotifier.sendRequestRejectedNotification(rejected, dto.adminComment());
+            if (automaticTestFailure) {
+                requestChannelNotifier.sendTestPodFailedNotification(rejected, dto.adminComment());
+            } else {
+                requestChannelNotifier.sendRequestRejectedNotification(rejected, dto.adminComment());
+            }
             if (!rejected.isTest()) {
                 userGuideMailer.sendRequestRejectedEmail(rejected, dto.adminComment());
             }
@@ -558,12 +573,27 @@ public class AdminRequestCommandService {
     // 상태 확인 없이 덮어쓰면 ①에서 다른 관리자의 거절 결정을 지우고, ②를 그대로 두면 신청이 재승인도
     // 거절도 못 하는 PROCESSING에 갇힌다. 그래서 락 + 상태 재확인을 거친다. 작업 등록 실패, 작업 실패
     // (작업 결과 폴러), 작업 없이 오래 멈춘 신청(RequestSchedulerService 재조정)에서 쓴다.
+    @Transactional
+    public void recordTestRetryReasonIfPending(Long requestId, String reason) {
+        requestRepository.findByIdForUpdate(requestId).ifPresent(request -> request.recordTestRetryReason(reason));
+    }
+
     public void revertToPendingIfStillProcessing(Long requestId, String serverName) {
+        revertToPendingIfStillProcessing(requestId, serverName, null);
+    }
+
+    private void revertToPendingIfStillProcessing(Long requestId, String serverName, JobResultResponseDTO failedJob) {
         try {
             new TransactionTemplate(transactionManager).execute(status -> {
                 requestRepository.findByIdForUpdate(requestId)
                         .filter(req -> req.getStatus() == Status.PROCESSING)
-                        .ifPresent(Request::revertToPending);
+                        .filter(req -> !JobResults.isFromOtherJob(req.getJobId(), failedJob))
+                        .ifPresent(req -> {
+                            req.revertToPending();
+                            if (failedJob != null) {
+                                req.recordTestRetryReason(TestPodFailureReason.fromJob(failedJob.errorCode()));
+                            }
+                        });
                 return null;
             });
         } catch (Exception e) {

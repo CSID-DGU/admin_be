@@ -43,6 +43,19 @@ class RequestTest {
     }
 
     @Test
+    void onlyPendingTestPodsKeepTheLastFailureUntilAnotherAttempt() {
+        request.recordTestRetryReason("생성 실패");
+        assertThat(request.getAdminComment()).isNull();
+        request.markAsTest("FARM7");
+        request.markAsProcessing();
+        request.revertToPending();
+        request.recordTestRetryReason("생성 실패");
+        assertThat(request.lastTestRetryReason()).isEqualTo("생성 실패");
+        request.markAsProcessing();
+        assertThat(request.getAdminComment()).isNull();
+    }
+
+    @Test
     @DisplayName("요청은 생성 때 선택한 FARM/LAB을 보존하고 승인에서 바꾸지 못한다")
     void snapshotsClusterId() {
         Request clustered = Request.builder()

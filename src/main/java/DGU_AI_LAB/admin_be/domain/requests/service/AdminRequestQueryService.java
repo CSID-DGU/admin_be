@@ -88,16 +88,15 @@ public class AdminRequestQueryService {
     /**
      * Pod 상태는 k8s를 부르지 않고 주기 작업이 읽어 둔 값을 붙인다.
      *
-     * @param includeWaitingTests true면 아직 Pod가 없는 대기·생성 중 테스트 신청도 담는다(테스트 Pod 화면의 진행 표시용).
+     * @param includeWaitingTests true면 대기·생성 중인 테스트와 기존 만료 시각 전의 실패 테스트도 담는다.
      *                            일반 신청은 담지 않는다 — 대시보드·컨테이너 목록의 개수가 달라지면 안 된다.
      */
     public List<ContainerInfoDTO> getAllActiveContainers(boolean includeWaitingTests) {
         PodStatusSnapshot snapshot = podStatusCache.snapshot();
         List<Request> requests = new ArrayList<>(requestRepository.findAllByStatusInWithAssociations(Status.activeStatuses()));
         if (includeWaitingTests) {
-            requestRepository.findAllByStatusInWithAssociations(List.of(Status.PENDING, Status.PROCESSING)).stream()
-                    .filter(Request::isTest)
-                    .forEach(requests::add);
+            requests.addAll(requestRepository.findVisibleTestRequests(List.of(Status.PENDING, Status.PROCESSING),
+                    Status.DENIED, LocalDateTime.now()));
         }
         return requests.stream()
                 .map(request -> ContainerInfoDTO.fromEntity(

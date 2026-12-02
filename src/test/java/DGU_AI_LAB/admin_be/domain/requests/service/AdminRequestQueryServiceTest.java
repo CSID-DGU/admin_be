@@ -212,16 +212,19 @@ class AdminRequestQueryServiceTest {
         }
 
         @Test
-        @DisplayName("includeWaitingTests면 대기·생성 중인 테스트 신청만 더하고 일반 신청은 더하지 않는다")
-        void getAllActiveContainers_addsOnlyWaitingTests() {
-            Request test = waitingRequest(true);
-            Request normal = waitingRequest(false);
+        @DisplayName("테스트 전용 목록은 대기 및 만료 전 실패 신청과 실패 사유를 표시한다")
+        void getAllActiveContainers_addsWaitingAndRecentlyDeniedTests() {
+            Request waiting = waitingRequest(true);
+            Request denied = waitingRequest(true);
+            when(denied.getStatus()).thenReturn(Status.DENIED);
+            when(denied.getAdminComment()).thenReturn("신청 설정 조회 실패");
             when(podStatusCache.snapshot()).thenReturn(PodStatusSnapshot.EMPTY);
             when(requestRepository.findAllByStatusInWithAssociations(Status.activeStatuses())).thenReturn(List.of());
-            when(requestRepository.findAllByStatusInWithAssociations(List.of(Status.PENDING, Status.PROCESSING)))
-                    .thenReturn(List.of(test, normal));
+            when(requestRepository.findVisibleTestRequests(eq(List.of(Status.PENDING, Status.PROCESSING)),
+                    eq(Status.DENIED), any())).thenReturn(List.of(waiting, denied));
 
-            assertThat(adminRequestQueryService.getAllActiveContainers(true)).hasSize(1);
+            assertThat(adminRequestQueryService.getAllActiveContainers(true))
+                    .extracting(ContainerInfoDTO::failureReason).containsExactly(null, "신청 설정 조회 실패");
             assertThat(adminRequestQueryService.getAllActiveContainers(false)).isEmpty();
         }
 

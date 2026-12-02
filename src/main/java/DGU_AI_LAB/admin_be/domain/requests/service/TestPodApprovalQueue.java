@@ -1,7 +1,6 @@
 package DGU_AI_LAB.admin_be.domain.requests.service;
 
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApproveRequestDTO;
-import DGU_AI_LAB.admin_be.domain.requests.dto.request.RejectRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Request;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
 import DGU_AI_LAB.admin_be.domain.requests.repository.RequestRepository;
@@ -53,7 +52,9 @@ public class TestPodApprovalQueue {
             if (req.getExpiresAt().isBefore(LocalDateTime.now())) {
                 giveUp(req, "만료됨");
             } else if (attempts.merge(req.getRequestId(), 1, Integer::sum) > MAX_ATTEMPTS) {
-                giveUp(req, "생성 재시도 한도 초과");
+                String reason = req.lastTestRetryReason();
+                String summary = "테스트 Pod 생성 " + MAX_ATTEMPTS + "회 실패";
+                giveUp(req, reason == null ? summary : summary + " — " + reason);
             } else {
                 approve(req);
             }
@@ -61,8 +62,12 @@ public class TestPodApprovalQueue {
     }
 
     private void giveUp(Request req, String reason) {
-        attempts.remove(req.getRequestId());
-        reject(req.getRequestId(), reason);
+        try {
+            adminRequestCommandService.failPendingTestPod(req.getRequestId(), reason);
+            attempts.remove(req.getRequestId());
+        } catch (RuntimeException e) {
+            log.error("테스트 Pod 실패 처리 중 오류 requestId={}", req.getRequestId(), e);
+        }
     }
 
     private void approve(Request req) {
@@ -71,27 +76,25 @@ public class TestPodApprovalQueue {
             adminRequestCommandService.approveRequest(new ApproveRequestDTO(
                     id, req.getContainerImage().getImageId(), req.getResourceGroup().getRsgroupId(), null));
         } catch (BusinessException e) {
+            String reason = TestPodFailureReason.fromRegistration(e);
             if (!PERMANENT.contains(e.getErrorCode())) {
+                recordRetryReason(id, reason);
                 log.warn("테스트 Pod 승인 실패, 다음 주기에 다시 시도 requestId={}: {}", id, e.getMessage());
                 return;
             }
             log.warn("테스트 Pod 승인 실패, 거절 처리 requestId={}: {}", id, e.getMessage());
-            reject(id, trim(e.getMessage()));
+            giveUp(req, reason);
         } catch (RuntimeException e) {
             log.error("테스트 Pod 승인 중 오류, 다음 주기에 다시 시도 requestId={}", id, e);
+            recordRetryReason(id, TestPodFailureReason.fromRegistration(e));
         }
     }
 
-    // 거절 실패가 drain 전체를 멈추지 않게 한다 — 남은 신청은 계속 처리하고 이 건은 다음 주기에 다시 본다.
-    private void reject(Long id, String reason) {
+    private void recordRetryReason(Long id, String reason) {
         try {
-            adminRequestCommandService.rejectRequest(new RejectRequestDTO(id, reason));
+            adminRequestCommandService.recordTestRetryReasonIfPending(id, reason);
         } catch (RuntimeException e) {
-            log.error("테스트 Pod 거절 처리 실패 requestId={}", id, e);
+            log.error("테스트 Pod 재시도 사유 저장 실패 requestId={}", id, e);
         }
-    }
-
-    private static String trim(String s) {
-        return s == null ? null : s.substring(0, Math.min(s.length(), 300));
     }
 }
