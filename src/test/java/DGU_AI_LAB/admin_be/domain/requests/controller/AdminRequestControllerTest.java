@@ -1,5 +1,8 @@
 package DGU_AI_LAB.admin_be.domain.requests.controller;
 
+import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApprovalRequestDTO;
+import DGU_AI_LAB.admin_be.error.exception.BusinessException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import DGU_AI_LAB.admin_be.domain.users.entity.User;
 import DGU_AI_LAB.admin_be.global.auth.CustomUserDetails;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -159,7 +162,7 @@ class AdminRequestControllerTest extends WebMvcTestSupport {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
         try {
-            approvalMvc().perform(post("/api/admin/requests/12/approval").contentType(MediaType.APPLICATION_JSON).content("""
+            approvalMvc().perform(post("/api/admin/requests/12/approval/existing-home").contentType(MediaType.APPLICATION_JSON).content("""
                     {"imageId":3,"resourceGroupId":2,"professorApprovalConfirmed":true,
                      "existingHome":{"expectedUid":20006,"expectedGid":20005,"primaryGroupName":"labmiggroup"}}
                     """)).andExpect(status().isAccepted());
@@ -169,6 +172,16 @@ class AdminRequestControllerTest extends WebMvcTestSupport {
         verify(adminRequestCommandService).approveRequest(argThat(dto ->
                 Long.valueOf(77L).equals(dto.professorApprovedByAdminId()) && dto.existingHome().expectedUid() == 20006L
                         && dto.existingHome().expectedGid() == 20005L && dto.existingHome().primaryGroupName().equals("labmiggroup")));
+    }
+
+    @Test
+    void existingHomeAndOrdinaryApprovalAreNotInterchangeable() {
+        var ids = new ApprovalRequestDTO.ExistingHome(20006L, 20005L, "labmiggroup");
+        assertThatThrownBy(() -> adminRequestController.approveRequest(12L, 77L,
+                new ApprovalRequestDTO(3L, 2, null, true, ids))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> adminRequestController.approveExistingHome(12L, 77L,
+                new ApprovalRequestDTO(3L, 2, null, true))).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(adminRequestCommandService);
     }
 
     @Test

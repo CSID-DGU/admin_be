@@ -9,6 +9,7 @@ import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApproveRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.RejectRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.RestartPodRequestDTO;
 import DGU_AI_LAB.admin_be.error.ErrorCode;
+import io.swagger.v3.oas.annotations.Operation;
 import DGU_AI_LAB.admin_be.error.exception.BusinessException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -90,6 +91,26 @@ public class AdminRequestController implements AdminRequestApi {
     public ResponseEntity<SuccessResponse<?>> approveRequest(@PathVariable Long requestId,
                                                              @AuthenticationPrincipal(expression = "userId") Long adminUserId,
                                                              @RequestBody @Valid ApprovalRequestDTO dto) {
+        if (dto.existingHome() != null) {
+            throw new BusinessException("기존 홈 승인은 /approval/existing-home 경로를 사용해 주세요.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+        return approve(requestId, adminUserId, dto);
+    }
+
+    @Operation(summary = "기존 홈과 UID/GID를 확인해 신청 승인",
+            description = "기존 홈이 있는 사용자에 대해 확인한 UID/GID와 기본 그룹으로 작업을 등록합니다.")
+    @AdminAction(value = AdminActionType.REQUEST_APPROVE, targetId = "requestId")
+    @PostMapping("/{requestId}/approval/existing-home")
+    public ResponseEntity<SuccessResponse<?>> approveExistingHome(@PathVariable Long requestId,
+                                                                  @AuthenticationPrincipal(expression = "userId") Long adminUserId,
+                                                                  @RequestBody @Valid ApprovalRequestDTO dto) {
+        if (dto.existingHome() == null) {
+            throw new BusinessException("기존 홈 승인에는 확인한 UID/GID와 기본 그룹이 필요합니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+        return approve(requestId, adminUserId, dto);
+    }
+
+    private ResponseEntity<SuccessResponse<?>> approve(Long requestId, Long adminUserId, ApprovalRequestDTO dto) {
         if (adminUserId == null) { // 지도교수 승인 확인 기록은 승인한 관리자가 있어야 남는다. 비우면 조용히 빠진다.
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
