@@ -134,6 +134,11 @@ class RequestDtoValidationTest {
         @DisplayName("승인 본문은 지도교수 승인 확인이 true일 때만 통과한다")
         void approvalBodyRequiresConfirmation() {
             assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, true))).isEmpty();
+            assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, true,
+                    new ApprovalRequestDTO.ExistingHome(20006L, 20005L, "labmiggroup")))).isEmpty();
+            assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, true,
+                    new ApprovalRequestDTO.ExistingHome(null, null, "../bad"))))
+                    .contains("existingHome.expectedUid", "existingHome.expectedGid", "existingHome.primaryGroupName");
             assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, false))).contains("professorApprovalConfirmed");
             assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, null))).contains("professorApprovalConfirmed");
         }

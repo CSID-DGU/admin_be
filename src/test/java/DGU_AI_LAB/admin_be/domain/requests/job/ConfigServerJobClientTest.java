@@ -1,5 +1,6 @@
 package DGU_AI_LAB.admin_be.domain.requests.job;
 
+import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApprovalRequestDTO.ExistingHome;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.GroupChangeRegisterRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.PasswordChangeRegisterRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ProvisionRegisterRequestDTO;
@@ -91,6 +92,28 @@ class ConfigServerJobClientTest {
         verify(clients).configWebClient(CLUSTER_ID);
         verify(postUriSpec).uri("/operations/provision");
         verify(postBodySpec).bodyValue(body);
+    }
+
+    @Test
+    void requiresStrictRouteAndKeepsDistinctIdsForExistingHome() throws Exception {
+        var identity = new ExistingHome(20006L, 20005L, "labmiggroup");
+        var creation = new UserCreationRequestDTO(41L, "exp-np-001", "hash", "", "unused", false, List.of(), null);
+        var body = ProvisionRegisterRequestDTO.withExistingHome(creation, identity, false);
+        when(responseSpec.bodyToMono(Map.class)).thenReturn(Mono.just(Map.of("status", "accepted", "job_id", 5)));
+        assertThat(service.registerProvision(CLUSTER_ID, body)).isEqualTo(5L);
+        verify(postUriSpec).uri("/operations/provision/existing-home");
+        verify(postUriSpec, never()).uri("/operations/provision");
+
+        JsonNode json = objectMapper.valueToTree(body);
+        assertThat(json.path("home_must_exist").asBoolean()).isTrue();
+        assertThat(json.path("account").path("expected_uid").asLong()).isEqualTo(20006L);
+        assertThat(json.path("account").path("expected_gid").asLong()).isEqualTo(20005L);
+        assertThat(json.path("account").path("primary_group_name").asText()).isEqualTo("labmiggroup");
+
+        JsonNode ordinary = objectMapper.valueToTree(ProvisionRegisterRequestDTO.withAccount(creation));
+        assertThat(ordinary.has("home_must_exist")).isFalse();
+        assertThat(ordinary.has("account_must_exist")).isFalse();
+        assertThat(ordinary.path("account").has("expected_gid")).isFalse();
     }
 
     @Test

@@ -151,6 +151,27 @@ class AdminRequestControllerTest extends WebMvcTestSupport {
     }
 
     @Test
+    void adminApprovalForwardsVerifiedExistingHome() throws Exception {
+        User admin = User.builder().email("a@dgu.ac.kr").password("p").name("관리자")
+                .studentId("1").phone("010").department("과").build();
+        ReflectionTestUtils.setField(admin, "userId", 77L);
+        CustomUserDetails principal = new CustomUserDetails(admin);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
+        try {
+            approvalMvc().perform(post("/api/admin/requests/12/approval").contentType(MediaType.APPLICATION_JSON).content("""
+                    {"imageId":3,"resourceGroupId":2,"professorApprovalConfirmed":true,
+                     "existingHome":{"expectedUid":20006,"expectedGid":20005,"primaryGroupName":"labmiggroup"}}
+                    """)).andExpect(status().isAccepted());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        verify(adminRequestCommandService).approveRequest(argThat(dto ->
+                Long.valueOf(77L).equals(dto.professorApprovedByAdminId()) && dto.existingHome().expectedUid() == 20006L
+                        && dto.existingHome().expectedGid() == 20005L && dto.existingHome().primaryGroupName().equals("labmiggroup")));
+    }
+
+    @Test
     @DisplayName("POST /{id}/approval: 로그인한 관리자를 알 수 없으면 승인하지 않는다")
     void approvalWithoutPrincipalIsRejected() throws Exception {
         SecurityContextHolder.clearContext();

@@ -94,7 +94,7 @@ public class AdminRequestController implements AdminRequestApi {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
         SaveRequestResponseDTO responseDto = adminRequestCommandService.approveRequest(
-                new ApproveRequestDTO(requestId, dto.imageId(), dto.resourceGroupId(), dto.adminComment(), adminUserId));
+                new ApproveRequestDTO(requestId, dto.imageId(), dto.resourceGroupId(), dto.adminComment(), adminUserId, dto.existingHome()));
         return SuccessResponse.accepted(responseDto);
     }
 

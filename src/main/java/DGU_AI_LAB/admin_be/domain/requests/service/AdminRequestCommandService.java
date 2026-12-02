@@ -12,6 +12,7 @@ import DGU_AI_LAB.admin_be.domain.groups.service.PendingGroupService;
 import DGU_AI_LAB.admin_be.domain.pod.entity.PodExternalPort;
 import DGU_AI_LAB.admin_be.domain.pod.repository.PodExternalPortRepository;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApproveRequestDTO;
+import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApprovalRequestDTO.ExistingHome;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ProvisionRegisterRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.RejectRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.UserCreationRequestDTO;
@@ -166,6 +167,13 @@ public class AdminRequestCommandService {
             }
             // 그룹은 신청·사용자 행 다음에 잠근다(교착 방지 순서). 승인 대기 그룹(gid 없음)은 이름만 보내고,
             // config-server 가 이 작업에서 gid 를 발급해 만든다. 결과의 gid 는 completeApprovalJob 이 채운다.
+            if (dto.existingHome() != null) {
+                // 자동 테스트 신청 재시도는 신뢰한 입력을 별도로 보관하지 않는다.
+                if (req.isTest()) {
+                    throw new BusinessException("기존 홈 연결은 일반 신청의 관리자 승인에서만 사용할 수 있습니다.", ErrorCode.INVALID_INPUT_VALUE);
+                }
+                requireMatchingExistingIdentity(owner, req.getServerName(), dto.existingHome());
+            }
             List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups = pendingGroupService.lockForApproval(req)
                     .stream()
                     .map(g -> new UserCreationRequestDTO.SupplementaryGroup(g.getGroupName(), g.getUbuntuGid()))
@@ -213,10 +221,21 @@ public class AdminRequestCommandService {
                         "requestId=%d 승인 거절: 같은 사용자의 신청 %s이(가) PROCESSING", requestId, blockingRequestIds),
                         ErrorCode.USER_APPROVAL_ALREADY_IN_PROGRESS);
             }
-            boolean reuseAccount = Boolean.TRUE.equals(new TransactionTemplate(transactionManager).execute(status ->
-                    userRepository.findByIdForUpdate(userId)
-                            .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND))
-                            .hasUbuntuAccount(serverName)));
+            boolean reuseAccount;
+            try {
+                reuseAccount = Boolean.TRUE.equals(tx.execute(status -> {
+                    User owner = userRepository.findByIdForUpdate(userId)
+                            .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+                    if (dto.existingHome() != null) {
+                        // 대기 중 앞선 승인 작업이 계정 번호를 확정했을 수 있다.
+                        requireMatchingExistingIdentity(owner, serverName, dto.existingHome());
+                    }
+                    return owner.hasUbuntuAccount(serverName);
+                }));
+            } catch (BusinessException e) {
+                revertToPendingIfStillProcessing(requestId, serverName);
+                throw e;
+            }
 
             // 계정을 새로 만드는 경우의 그룹은 작업이 계정을 만들 때 함께 넣는다.
             // 재사용 계정의 경우, config-server의 provision 제어기가 Pod 생성 후 그룹을 추가하므로
@@ -224,9 +243,14 @@ public class AdminRequestCommandService {
             List<UserCreationRequestDTO.SupplementaryGroup> requestGroupsToAdd =
                     prepared.creation().supplementaryGroups();
 
-            ProvisionRegisterRequestDTO body = reuseAccount
-                    ? ProvisionRegisterRequestDTO.podOnly(requestId, username, requestGroupsToAdd)
-                    : ProvisionRegisterRequestDTO.withAccount(prepared.creation());
+            ProvisionRegisterRequestDTO body;
+            if (dto.existingHome() != null) {
+                body = ProvisionRegisterRequestDTO.withExistingHome(prepared.creation(), dto.existingHome(), reuseAccount);
+            } else if (reuseAccount) {
+                body = ProvisionRegisterRequestDTO.podOnly(requestId, username, requestGroupsToAdd);
+            } else {
+                body = ProvisionRegisterRequestDTO.withAccount(prepared.creation());
+            }
             jobId = registerProvisionJob(body, requestId, username, serverName);
         }
         // 결과 폴러가 이 번호의 결과만 반영하게 남긴다. 그 사이 상태가 바뀌었으면(거절 등) 건드리지 않는다.
@@ -259,6 +283,15 @@ public class AdminRequestCommandService {
                     "신청 또는 승인 자원그룹의 클러스터 식별자가 올바르지 않습니다.",
                     ErrorCode.INVALID_INPUT_VALUE,
                     e);
+        }
+    }
+
+    private void requireMatchingExistingIdentity(User owner, String server, ExistingHome identity) {
+        Long uid = owner.ubuntuUidOn(server);
+        Long gid = owner.ubuntuGidOn(server);
+        if ((uid != null && !uid.equals(identity.expectedUid())) || (gid != null && !gid.equals(identity.expectedGid()))
+                || userRepository.isUbuntuUidAssignedToOther(ClusterId.canonical(server), identity.expectedUid(), owner.getUserId())) {
+            throw new BusinessException("확인한 기존 UID/GID가 이 서버의 Provi 계정 기록과 일치하지 않습니다.", ErrorCode.INVALID_INPUT_VALUE);
         }
     }
 
