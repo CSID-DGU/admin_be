@@ -130,6 +130,16 @@ class AdminRequestCommandServiceApprovalContractTest {
      */
     private Request approvableRequest(Long requestId) {
         Request request = mock(Request.class);
+        var intent = new java.util.concurrent.atomic.AtomicReference<ProvisionApprovalIdentity>();
+        var generation = new java.util.concurrent.atomic.AtomicReference<Long>();
+        org.mockito.Mockito.lenient().when(request.getJobId()).thenReturn(null);
+        org.mockito.Mockito.lenient().when(request.getPendingApprovalIdentity()).thenAnswer(call -> intent.get());
+        org.mockito.Mockito.lenient().when(request.getApprovalRetryAfterJobId()).thenAnswer(call -> generation.get());
+        org.mockito.Mockito.lenient().doAnswer(call -> {
+            intent.set(call.getArgument(0));
+            generation.set(call.getArgument(1));
+            return null;
+        }).when(request).expectApproval(any(), any());
         when(request.getRequestId()).thenReturn(requestId);
         when(request.getStatus()).thenReturn(Status.PENDING, Status.PROCESSING);
         when(request.getUbuntuUsername()).thenReturn("testuser");
@@ -282,6 +292,27 @@ class AdminRequestCommandServiceApprovalContractTest {
         assertThat(wire.getValue().retryAfterJobId()).isEqualTo(65L);
         verify(request).expectApproval(wire.getValue().approvalIdentity(), 65L);
         verify(request).recordJob(88L);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void delayedResponseFromFirstApprovalNeverChangesANewerGeneration(boolean rejected) {
+        long id = 493L;
+        Request request = approvableRequest(id);
+        var dto = recoveredApprovalRequest(id);
+        when(jobClient.registerProvision(anyString(), any())).thenAnswer(call -> {
+            var original = call.<ProvisionRegisterRequestDTO>getArgument(1);
+            request.expectApproval(original.approvalIdentity(), 90L);
+            if (rejected) throw new BusinessException(ErrorCode.APPROVAL_IDENTITY_CONFLICT);
+            return 45L;
+        });
+        if (rejected) {
+            assertThatThrownBy(() -> service.approveRequest(dto)).isInstanceOf(BusinessException.class);
+        } else {
+            service.approveRequest(dto);
+        }
+        verify(request, never()).recordJob(45L);
+        verify(request, never()).revertToPending();
     }
 
     @Test

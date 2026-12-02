@@ -43,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.Objects;
 
 @Slf4j
 @Service
@@ -217,6 +218,7 @@ public class AdminRequestCommandService {
         // 돌아온 사용자(expected_uid로 예전 uid를 요청)는 번호가 같아 "이어받기"로 보고 둘 다 성공시켜
         // 계정 하나에 컨테이너 두 개가 붙을 수 있다.
         Long jobId;
+        ProvisionApprovalIdentity submitted;
         synchronized (approvalLockFor(userId)) {
             // 내 차례가 왔을 때, 같은 사용자의 다른 신청이 이미 등록 중(PROCESSING)이면 나는 등록을
             // 보내지 않고 물러난다 — 앞선 신청이 끝난 뒤 다시 승인하면 그때는 계정이 생겨 있어 정상적으로
@@ -271,12 +273,14 @@ public class AdminRequestCommandService {
             } else {
                 body = ProvisionRegisterRequestDTO.withAccount(prepared.creation());
             }
+            submitted = body.approvalIdentity();
             jobId = registerProvisionJob(body, requestId, username, serverName);
         }
         // 결과 폴러가 이 번호의 결과만 반영하게 남긴다. 그 사이 상태가 바뀌었으면(거절 등) 건드리지 않는다.
         new TransactionTemplate(transactionManager).execute(status -> {
             requestRepository.findByIdForUpdate(requestId)
-                    .filter(r -> r.getStatus() == Status.PROCESSING)
+                    .filter(r -> r.getStatus() == Status.PROCESSING && isSameApproval(r, submitted, prepared.retryAfterJobId()))
+                    .filter(r -> r.getJobId() == null || Objects.equals(r.getJobId(), jobId))
                     .ifPresent(r -> r.recordJob(jobId));
             return null;
         });
@@ -336,7 +340,7 @@ public class AdminRequestCommandService {
             return jobId;
         } catch (Exception e) {
             if (e instanceof BusinessException rejection && rejection.getErrorCode() == ErrorCode.APPROVAL_IDENTITY_CONFLICT) {
-                revertToPendingIfStillProcessing(requestId, serverName);
+                revertUnconfirmedAttempt(requestId, body.approvalIdentity(), body.retryAfterJobId());
                 throw rejection;
             }
             return registeredJobDespiteFailure(requestId, username, serverName, body.approvalIdentity(), body.retryAfterJobId(), e);
@@ -357,7 +361,7 @@ public class AdminRequestCommandService {
         if (JobResults.neverReachedServer(cause)) {
             // 요청이 config-server에 닿지도 않았으므로 작업은 없다. 작업 상태 조회(대개 같은 이유로 실패한다)를
             // 기다리지 않고 바로 되돌린다 — 그러지 않으면 재조정이 돌 때까지 PROCESSING에 갇힌다.
-            return revertUnregistered(requestId, username, serverName, cause);
+            return revertUnregistered(requestId, username, serverName, expected, generation, cause);
         }
         JobResultResponseDTO job;
         try {
@@ -389,7 +393,7 @@ public class AdminRequestCommandService {
         if (job != null && !JobResults.PHASE_NONE.equals(job.phase()) && !JobResults.PHASE_FAIL.equals(job.phase())) {
             return unconfirmedRegistration(requestId, username, serverName, cause);
         }
-        return revertUnregistered(requestId, username, serverName, cause);
+        return revertUnregistered(requestId, username, serverName, expected, generation, cause);
     }
 
     private Long unconfirmedRegistration(Long requestId, String username, String serverName, Exception cause) {
@@ -399,12 +403,27 @@ public class AdminRequestCommandService {
     }
 
     /** 등록된 작업이 없다 — 아직 아무것도 만들어지지 않았으므로 정리할 자원 없이 되돌린다. */
-    private Long revertUnregistered(Long requestId, String username, String serverName, Exception cause) {
+    private Long revertUnregistered(Long requestId, String username, String serverName, ProvisionApprovalIdentity expected,
+                                    Long generation, Exception cause) {
         log.warn("[보상 트랜잭션] 생성 작업 등록 실패 → 상태 복구 시작: {}", username, cause);
         alarmService.alertNeedsAction("notification.admin.approval.register-failed",
                 serverName, username, requestId, cause.getMessage());
-        revertToPendingIfStillProcessing(requestId, serverName);
+        revertUnconfirmedAttempt(requestId, expected, generation);
         throw asRuntime(cause);
+    }
+
+    private static boolean isSameApproval(Request request, ProvisionApprovalIdentity expected, Long generation) {
+        return Objects.equals(request.getPendingApprovalIdentity(), expected)
+                && (expected == null || Objects.equals(request.getApprovalRetryAfterJobId(), generation));
+    }
+
+    /** 늦게 도착한 이전 등록 오류로 후속 세대를 PENDING으로 되돌리지 않는다. */
+    private void revertUnconfirmedAttempt(Long requestId, ProvisionApprovalIdentity expected, Long generation) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                requestRepository.findByIdForUpdate(requestId)
+                        .filter(r -> r.getStatus() == Status.PROCESSING && r.getJobId() == null)
+                        .filter(r -> isSameApproval(r, expected, generation))
+                        .ifPresent(Request::revertToPending));
     }
 
     private static RuntimeException asRuntime(Exception e) {
