@@ -68,7 +68,11 @@ public class ProvisionJobPoller extends JobResultPoller {
      */
     @Override
     protected void onUnresolved(Request request, JobResultResponseDTO result) {
-        if (JobResults.isDegraded(result)) {
+        if (request.getPendingApprovalIdentity() != null && JobResults.PHASE_FAIL.equals(result.phase())
+                && Boolean.TRUE.equals(result.approvalRetrySafe())) {
+            // 읽기 전용 사전 검사에서만 재시도를 소진한 FAIL도 Config가 안전하다고 확인할 수 있다.
+            adminRequestCommandService.failApprovalJob(request.getRequestId(), result);
+        } else if (JobResults.isDegraded(result)) {
             adminRequestCommandService.reportDegradedApprovalJob(request.getRequestId(), result);
         } else {
             adminRequestCommandService.reportUnknownApprovalJob(request.getRequestId(), result);
