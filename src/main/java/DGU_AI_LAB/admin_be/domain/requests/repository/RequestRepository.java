@@ -3,6 +3,7 @@ package DGU_AI_LAB.admin_be.domain.requests.repository;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Request;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -36,6 +37,13 @@ public interface RequestRepository extends JpaRepository<Request, Long> {
     @Query("SELECT r FROM Request r JOIN FETCH r.resourceGroup WHERE r.status = :status")
     List<Request> findAllByStatus(@Param("status") Status status);
     List<Request> findAllByTestTrueAndStatusOrderByRequestIdAsc(Status status);
+
+    @EntityGraph(attributePaths = {"user", "resourceGroup", "containerImage", "user.userGroups.group"})
+    @Query("SELECT DISTINCT r FROM Request r WHERE r.test = true AND " +
+           "(r.status IN :waiting OR (r.status = :denied AND r.expiresAt > :now))")
+    List<Request> findVisibleTestRequests(@Param("waiting") List<Status> waiting,
+                                          @Param("denied") Status denied,
+                                          @Param("now") LocalDateTime now);
 
     List<Request> findAllByUser_UserIdAndStatus(Long userId, Status status);
     boolean existsByPodName(String podName);

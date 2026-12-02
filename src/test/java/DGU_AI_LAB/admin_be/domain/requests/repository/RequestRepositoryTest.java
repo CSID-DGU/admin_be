@@ -116,6 +116,25 @@ class RequestRepositoryTest {
         requestRepository.save(denied);
     }
 
+    @Test
+    void testPodListIncludesDeniedOnlyDuringItsTestLifetime() {
+        LocalDateTime now = LocalDateTime.now();
+        Request current = testFailure(now.plusHours(3));
+        testFailure(now.minusSeconds(1));
+        List<Request> results = requestRepository.findVisibleTestRequests(
+                List.of(Status.PENDING, Status.PROCESSING), Status.DENIED, now);
+
+        assertThat(results).extracting(Request::getRequestId).containsExactly(current.getRequestId());
+    }
+
+    private Request testFailure(LocalDateTime expiresAt) {
+        Request test = Request.builder().user(user).resourceGroup(resourceGroup).containerImage(containerImage)
+                .formAnswers("{}").usagePurpose("테스트").expiresAt(expiresAt).build();
+        test.markAsTest("FARM7");
+        test.reject("신청 설정 조회 실패");
+        return requestRepository.saveAndFlush(test);
+    }
+
     @Nested
     @DisplayName("findAllByUser")
     class FindAllByUser {

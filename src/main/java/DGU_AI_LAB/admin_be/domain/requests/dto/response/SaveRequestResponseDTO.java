@@ -22,6 +22,8 @@ import java.util.Comparator;
 public record SaveRequestResponseDTO(
         @Schema(description = "서버 신청 고유 ID", example = "42")
         Long requestId,
+        @Schema(description = "관리자가 생성한 테스트 Pod 신청")
+        boolean test,
         @Schema(description = "리소스 그룹 ID", example = "1")
         Integer resourceGroupId,
         @Schema(description = "리소스 그룹 정보")
@@ -172,6 +174,7 @@ public record SaveRequestResponseDTO(
 
         return SaveRequestResponseDTO.builder()
                 .requestId(request.getRequestId())
+                .test(request.isTest())
                 .resourceGroupId(request.getResourceGroup().getRsgroupId())
                 .resourceGroup(AdminResourceGroupInfo.fromEntity(request.getResourceGroup(), request.getServerName()))
                 .user(AdminUserInfo.fromEntity(request.getUser()))

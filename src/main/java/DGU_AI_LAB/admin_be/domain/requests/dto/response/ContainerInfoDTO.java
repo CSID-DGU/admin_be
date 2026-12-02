@@ -46,12 +46,15 @@ public record ContainerInfoDTO(
         @Schema(description = "Pod 상태를 읽은 시각. admin_be가 뜬 뒤 아직 한 번도 읽지 못했으면 null", example = "2026-10-15T21:25:00")
         LocalDateTime statusCheckedAt,
         @Schema(description = "관리자가 간편 생성한 테스트 Pod 여부", example = "false")
-        boolean test
+        boolean test,
+        @Schema(description = "종료된 테스트 신청의 생성 실패 사유")
+        String failureReason
 ) {
     public static ContainerInfoDTO fromEntity(Request request, PodResponseDTO pod, LocalDateTime statusCheckedAt) {
         return ContainerInfoDTO.builder()
                 .requestId(request.getRequestId())
                 .test(request.isTest())
+                .failureReason(request.isTest() && request.getStatus() == Status.DENIED ? request.getAdminComment() : null)
                 .userId(request.getUser().getUserId())
                 .userName(request.getUser().getName())
                 .ubuntuUsername(request.getUbuntuUsername())

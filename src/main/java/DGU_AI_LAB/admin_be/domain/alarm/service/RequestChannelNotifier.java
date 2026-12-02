@@ -132,11 +132,19 @@ public class RequestChannelNotifier {
      * 처리되지 않은 것으로 보이지 않게 한다. 호출자가 커밋 뒤에 부른다.
      */
     public void sendRequestRejectedNotification(Request request, String adminComment) {
-        safely("신청 거절 알림", () -> {
+        sendDeclinedNotification(request, adminComment, "notification.admin.request-rejected");
+    }
+
+    public void sendTestPodFailedNotification(Request request, String reason) {
+        sendDeclinedNotification(request, reason, "notification.admin.test-pod-failed");
+    }
+
+    private void sendDeclinedNotification(Request request, String adminComment, String messageKey) {
+        safely("신청 결과 알림", () -> {
             User user = request.getUser();
             String serverName = request.getServerName();
 
-            String message = messageUtils.get("notification.admin.request-rejected",
+            String message = messageUtils.get(messageKey,
                     String.valueOf(request.getRequestId()),                    // {0}
                     serverName,                                                // {1}
                     SlackText.line(user.getName()),                            // {2}
