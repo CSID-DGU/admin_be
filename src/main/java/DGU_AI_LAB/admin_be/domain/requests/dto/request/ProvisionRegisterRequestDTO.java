@@ -21,7 +21,9 @@ public record ProvisionRegisterRequestDTO(
         @JsonProperty("request_id") Long requestId,
         String username,
         Account account,
-        @JsonProperty("supplementary_groups") List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups
+        @JsonProperty("supplementary_groups") List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups,
+        @JsonProperty("home_must_exist") Boolean homeMustExist,
+        @JsonProperty("account_must_exist") Boolean accountMustExist
 ) {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Account(
@@ -29,23 +31,31 @@ public record ProvisionRegisterRequestDTO(
             String gecos,
             @JsonProperty("primary_group_name") String primaryGroupName,
             @JsonProperty("supplementary_groups") List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups,
-            @JsonProperty("expected_uid") Long expectedUid
+            @JsonProperty("expected_uid") Long expectedUid,
+            @JsonProperty("expected_gid") Long expectedGid
     ) {}
 
     /** 계정 생성이 필요한 승인 — 동기 경로가 계정 생성 API에 보내던 것과 같은 값을 작업으로 넘긴다. */
     public static ProvisionRegisterRequestDTO withAccount(UserCreationRequestDTO creation) {
-        return new ProvisionRegisterRequestDTO(
-                creation.requestId(),
-                creation.username(),
-                new Account(creation.passwordHash(), creation.gecos(),
-                        creation.primaryGroupName(), creation.supplementaryGroups(), creation.expectedUid()),
-                null);
+        return new ProvisionRegisterRequestDTO(creation.requestId(), creation.username(),
+                new Account(creation.passwordHash(), creation.gecos(), creation.primaryGroupName(),
+                        creation.supplementaryGroups(), creation.expectedUid(), null), null, null, null);
+    }
+
+    /** 신뢰한 기존 계정과 홈을 반드시 확인한다. 구 Config Server는 전용 등록 경로를 지원하지 않아 실패한다. */
+    public static ProvisionRegisterRequestDTO withExistingHome(UserCreationRequestDTO creation,
+                                                              ApprovalRequestDTO.ExistingHome identity,
+                                                              boolean accountAlreadyActive) {
+        return new ProvisionRegisterRequestDTO(creation.requestId(), creation.username(),
+                new Account(creation.passwordHash(), creation.gecos(), identity.primaryGroupName(),
+                        creation.supplementaryGroups(), identity.expectedUid(), identity.expectedGid()),
+                null, true, accountAlreadyActive ? Boolean.TRUE : null);
     }
 
     /** 계정을 재사용하는 승인 — 컨테이너만 만들고, 보조 그룹을 별도로 추가한다. */
     public static ProvisionRegisterRequestDTO podOnly(Long requestId, String username,
                                                       List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups) {
-        return new ProvisionRegisterRequestDTO(requestId, username, null, supplementaryGroups);
+        return new ProvisionRegisterRequestDTO(requestId, username, null, supplementaryGroups, null, null);
     }
 
     /** 계정을 재사용하는 승인(그룹 없음) — 컨테이너만 만든다. */

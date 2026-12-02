@@ -21,6 +21,9 @@ import java.util.Optional;
 @Repository
 public interface UserRepository extends JpaRepository<User,Long> {
 
+    @Query("SELECT COUNT(a) > 0 FROM UbuntuAccount a WHERE a.serverName = :server AND a.uid = :uid AND a.user.userId <> :userId")
+    boolean isUbuntuUidAssignedToOther(@Param("server") String server, @Param("uid") Long uid, @Param("userId") Long userId);
+
     Optional<User> findByEmail(String email);
 
     boolean existsByEmail(String email);
