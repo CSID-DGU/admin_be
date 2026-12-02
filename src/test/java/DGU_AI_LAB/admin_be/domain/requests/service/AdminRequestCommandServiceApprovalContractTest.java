@@ -184,6 +184,7 @@ class AdminRequestCommandServiceApprovalContractTest {
         approvableRequest(requestId);
         when(mockUser.hasUbuntuAccount(any())).thenReturn(false);
         when(mockUser.ubuntuUidOn(any())).thenReturn(55000L);
+        when(mockUser.ubuntuGidOn(any())).thenReturn(55000L);
 
         service.approveRequest(new ApproveRequestDTO(requestId, 1L, 1, null));
 
@@ -277,6 +278,16 @@ class AdminRequestCommandServiceApprovalContractTest {
 
         assertThatThrownBy(() -> service.approveRequest(new ApproveRequestDTO(404L, 1L, 1, null, 9L,
                 new ExistingHome(20006L, 20005L, "labmiggroup")))).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(jobClient);
+    }
+
+    @Test
+    void reapprovalNeverGuessesThePrimaryGroupOfAReleasedMigratedAccount() {
+        approvableRequest(406L);
+        when(mockUser.ubuntuUidOn("FARM")).thenReturn(20006L);
+        when(mockUser.ubuntuGidOn("FARM")).thenReturn(20005L);
+        assertThatThrownBy(() -> service.approveRequest(new ApproveRequestDTO(406L, 1L, 1, null, 9L)))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("기본 그룹");
         verifyNoInteractions(jobClient);
     }
 

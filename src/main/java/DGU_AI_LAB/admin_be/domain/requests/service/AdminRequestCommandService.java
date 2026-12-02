@@ -186,7 +186,7 @@ public class AdminRequestCommandService {
                     req.getUbuntuUsername(),
                     false,
                     supplementaryGroups,
-                    previousUbuntuUid(req.getUser(), req.getServerName())
+                    dto.existingHome() == null ? previousUbuntuUid(owner, req.getServerName()) : dto.existingHome().expectedUid()
             );
             // 응답은 트랜잭션 안에서 만든다. 밖에서 만들면 DTO가 새로 읽는 lazy 연관(예: user.userGroups)마다
             // 초기화 목록을 따로 맞춰야 하고, 빠뜨리면 승인은 진행됐는데 관리자는 500을 받는다.
@@ -354,7 +354,17 @@ public class AdminRequestCommandService {
      * 첫 승인이면 null이라 새 번호를 받는다.
      */
     private Long previousUbuntuUid(User user, String serverName) {
-        return user.hasUbuntuAccount(serverName) ? null : user.ubuntuUidOn(serverName);
+        if (user.hasUbuntuAccount(serverName)) {
+            return null;
+        }
+        Long uid = user.ubuntuUidOn(serverName);
+        Long gid = user.ubuntuGidOn(serverName);
+        if (uid != null && gid != null && !uid.equals(gid)) {
+            // 원장에는 번호만 남는다. UID로 기본 그룹을 추측하면 회수 전의 GID가 바뀐다.
+            throw new BusinessException("기존 UID와 GID가 다른 계정입니다. 기본 그룹을 확인해 existingHome으로 승인해 주세요.",
+                    ErrorCode.INVALID_INPUT_VALUE);
+        }
+        return uid;
     }
 
     /**
