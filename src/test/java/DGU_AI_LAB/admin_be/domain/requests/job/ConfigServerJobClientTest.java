@@ -96,7 +96,7 @@ class ConfigServerJobClientTest {
 
     @Test
     void requiresStrictRouteAndKeepsDistinctIdsForExistingHome() throws Exception {
-        var identity = new ExistingHome(20006L, 20005L, "labmiggroup");
+        var identity = new ExistingHome(19006L, 19005L, "labmiggroup");
         var creation = new UserCreationRequestDTO(41L, "exp-np-001", "hash", "", "unused", false, List.of(), null);
         var body = ProvisionRegisterRequestDTO.withExistingHome(creation, identity, false);
         when(responseSpec.bodyToMono(Map.class)).thenReturn(Mono.just(Map.of("status", "accepted", "job_id", 5)));
@@ -106,8 +106,8 @@ class ConfigServerJobClientTest {
 
         JsonNode json = objectMapper.valueToTree(body);
         assertThat(json.path("home_must_exist").asBoolean()).isTrue();
-        assertThat(json.path("account").path("expected_uid").asLong()).isEqualTo(20006L);
-        assertThat(json.path("account").path("expected_gid").asLong()).isEqualTo(20005L);
+        assertThat(json.path("account").path("expected_uid").asLong()).isEqualTo(19006L);
+        assertThat(json.path("account").path("expected_gid").asLong()).isEqualTo(19005L);
         assertThat(json.path("account").path("primary_group_name").asText()).isEqualTo("labmiggroup");
 
         JsonNode ordinary = objectMapper.valueToTree(ProvisionRegisterRequestDTO.withAccount(creation));

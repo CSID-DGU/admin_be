@@ -135,7 +135,7 @@ class RequestDtoValidationTest {
         void approvalBodyRequiresConfirmation() {
             assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, true))).isEmpty();
             assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, true,
-                    new ApprovalRequestDTO.ExistingHome(20006L, 20005L, "labmiggroup")))).isEmpty();
+                    new ApprovalRequestDTO.ExistingHome(19006L, 19005L, "labmiggroup")))).isEmpty();
             assertThat(violatedPaths(new ApprovalRequestDTO(1L, 1, null, true,
                     new ApprovalRequestDTO.ExistingHome(null, null, "../bad"))))
                     .contains("existingHome.expectedUid", "existingHome.expectedGid", "existingHome.primaryGroupName");
