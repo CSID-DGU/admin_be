@@ -57,8 +57,8 @@ public class AdminTestPodService {
         }
         ContainerImage image = containerImageRepository.findById(dto.imageId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        List<Node> nodes = targetNodes(dto, clusterId);
-        if (nodes.isEmpty()) {
+        List<Target> targets = targets(dto, clusterId);
+        if (targets.isEmpty()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
         List<Group> groups = chosenGroups(dto, clusterId);
@@ -67,8 +67,9 @@ public class AdminTestPodService {
         List<Integer> ports = dto.internalPorts() == null ? List.of() : dto.internalPorts().stream().distinct().toList();
 
         LocalDateTime expiresAt = LocalDateTime.now().plusDays(EXPIRES_IN_DAYS);
-        return nodes.stream().map(node -> {
-            ResourceGroup rg = node.getResourceGroup();
+        return targets.stream().map(target -> {
+            Node node = target.node();
+            ResourceGroup rg = target.resourceGroup();
             Request req = Request.builder()
                     .user(admin).resourceGroup(rg).containerImage(image)
                     .usagePurpose(PURPOSE).formAnswers("{}").expiresAt(expiresAt)
@@ -111,10 +112,24 @@ public class AdminTestPodService {
                 n.getResourceGroup().getServerName())))) {
             throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        boolean allGroups = dto.resourceGroupIds() == null || dto.resourceGroupIds().isEmpty();
         return nodes.stream()
                 .filter(n -> clusterId.equals(canonicalCluster(n.getResourceGroup().getServerName())))
-                .filter(n -> allGroups || dto.resourceGroupIds().contains(n.getResourceGroup().getRsgroupId()))
+                .toList();
+    }
+
+    /** 테스트 Pod 한 건의 자리: 노드와 그 노드에서 시험할 리소스 그룹. */
+    record Target(Node node, ResourceGroup resourceGroup) {}
+
+    /**
+     * 노드마다 그 노드가 받는 리소스 그룹 하나에 한 건씩 만든다. GPU 종류가 섞인 노드(LAB5)는 그룹마다 들어가는 GPU가
+     * 달라 그룹마다 따로 시험한다. 리소스 그룹을 골랐으면 그 그룹만 만든다.
+     */
+    private List<Target> targets(TestPodCreateRequestDTO dto, String clusterId) {
+        boolean allGroups = dto.resourceGroupIds() == null || dto.resourceGroupIds().isEmpty();
+        return targetNodes(dto, clusterId).stream()
+                .flatMap(n -> n.servedResourceGroups().stream()
+                        .filter(rg -> allGroups || dto.resourceGroupIds().contains(rg.getRsgroupId()))
+                        .map(rg -> new Target(n, rg)))
                 .toList();
     }
 

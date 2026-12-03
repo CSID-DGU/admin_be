@@ -25,6 +25,7 @@ public interface GpuRepository extends JpaRepository<Gpu, Long> {
      *
      * GROUP BY에 n.nodeId가 들어가 있으면 그룹이 노드 단위로 쪼개져
      * COUNT(DISTINCT n.nodeId)가 항상 1이 되므로, 노드는 집계 대상으로만 남긴다.
+     * GPU 행에 리소스 그룹이 따로 있으면 그 그룹으로 센다(종류가 섞인 노드). 없으면 노드의 그룹이다.
      */
     @Query("""
         SELECT g.ramGb AS ramGb,
@@ -35,7 +36,9 @@ public interface GpuRepository extends JpaRepository<Gpu, Long> {
                rg.serverName AS serverName
         FROM Gpu g
         JOIN g.node n
-        JOIN n.resourceGroup rg
+        JOIN n.resourceGroup nrg
+        LEFT JOIN g.resourceGroup grg
+        JOIN ResourceGroup rg ON rg.rsgroupId = COALESCE(grg.rsgroupId, nrg.rsgroupId)
         GROUP BY g.ramGb, rg.description, rg.resourceGroupName, rg.rsgroupId, rg.serverName
     """)
     List<GpuSummary> findGpuSummary();
