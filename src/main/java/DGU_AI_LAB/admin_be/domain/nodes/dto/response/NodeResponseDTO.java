@@ -4,6 +4,8 @@ import DGU_AI_LAB.admin_be.domain.nodes.entity.Node;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 
+import java.util.List;
+
 @Schema(description = "노드 응답 DTO")
 @Builder
 public record NodeResponseDTO(
@@ -17,9 +19,18 @@ public record NodeResponseDTO(
         Integer memorySizeGB,
         @Schema(description = "CPU 코어 수", example = "32")
         Integer cpuCoreCount,
-        @Schema(description = "GPU 개수", example = "4")
-        Integer numberGpu
+        @Schema(description = "GPU 개수(노드 전체)", example = "4")
+        Integer numberGpu,
+        @Schema(description = "이 노드가 신청을 받는 리소스 그룹과 그룹별 GPU 수. 보통 하나이고, GPU 종류가 섞인 노드(LAB5)는 여럿이다.")
+        List<ServedResourceGroup> resourceGroups
 ) {
+    @Schema(description = "노드가 신청을 받는 리소스 그룹 하나")
+    public record ServedResourceGroup(
+            @Schema(description = "리소스 그룹 ID", example = "6") Integer rsgroupId,
+            @Schema(description = "리소스 그룹명", example = "RTX A6000 Cluster") String resourceGroupName,
+            @Schema(description = "이 그룹 신청이 받는 GPU 수", example = "3") Integer numberGpu
+    ) {}
+
     public static NodeResponseDTO fromEntity(Node node) {
         return NodeResponseDTO.builder()
                 .nodeId(node.getNodeId())
@@ -28,6 +39,9 @@ public record NodeResponseDTO(
                 .memorySizeGB(node.getMemorySizeGB())
                 .cpuCoreCount(node.getCpuCoreCount())
                 .numberGpu(node.getNumberGpu())
+                .resourceGroups(node.servedResourceGroups().stream()
+                        .map(rg -> new ServedResourceGroup(rg.getRsgroupId(), rg.getResourceGroupName(), node.getNumberGpu(rg)))
+                        .toList())
                 .build();
     }
 }

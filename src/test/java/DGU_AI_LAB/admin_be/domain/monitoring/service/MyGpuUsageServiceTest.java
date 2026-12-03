@@ -333,6 +333,34 @@ class MyGpuUsageServiceTest {
     }
 
     @Test
+    @DisplayName("종류가 섞인 노드에서는 신청한 리소스 그룹의 GPU 종류만 보인다")
+    void filtersGpusByRequestResourceGroupOnMixedNode() {
+        Request r = request(1L, "p", "lab5");
+        when(r.getServerName()).thenReturn("LAB");
+        ResourceGroup pro = mock(ResourceGroup.class);
+        when(r.getResourceGroup()).thenReturn(pro);
+        when(requestRepository.findByIdWithUser(10L)).thenReturn(Optional.of(r));
+        when(prometheus.querySeries(contains("DCGM_FI_DEV_GPU_UTIL"))).thenReturn(List.of(
+                s(1, "UUID", "GPU-A", "gpu", "0", "modelName", "NVIDIA RTX A6000"),
+                s(1, "UUID", "GPU-P", "gpu", "3", "modelName", "NVIDIA RTX PRO 5000 72GB Blackwell")));
+        Node node = nodeIn("LAB", List.of("RTX A6000", "RTX PRO 5000 72GB Blackwell"));
+        when(node.getGpuModels(pro)).thenReturn(List.of("RTX PRO 5000 72GB Blackwell"));
+        when(nodeRepository.findByIdWithGpus("lab5")).thenReturn(Optional.of(node));
+
+        assertThat(service.getMyGpuUsage(10L, 1L).gpus()).extracting(MyGpuUsageResponseDTO.Gpu::index).containsExactly(3);
+    }
+
+    @Test
+    @DisplayName("신청 그룹의 GPU가 노드에 없으면 노드의 등록 종류로 거른다")
+    void fallsBackToNodeModelsWhenGroupHasNoGpuOnNode() {
+        Node node = nodeIn("LAB", List.of("RTX A6000"));
+        ResourceGroup other = mock(ResourceGroup.class);
+        when(node.getGpuModels(other)).thenReturn(List.of());
+        assertThat(MyGpuUsageService.requestModels(node, other)).containsExactly("RTX A6000");
+        assertThat(MyGpuUsageService.requestModels(node, null)).containsExactly("RTX A6000");
+    }
+
+    @Test
     @DisplayName("DCGM Hostname 선택자는 실제 라벨(farm6)에 대소문자·FQDN 차이를 허용하고 위험 문자는 이스케이프한다")
     void hostSelectorFormat() {
         assertThat(MyGpuUsageService.hostSelector("Hostname", "farm6")).isEqualTo("{Hostname=~\"(?i)farm6([.].*)?\"}");

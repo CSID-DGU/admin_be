@@ -6,6 +6,7 @@ import DGU_AI_LAB.admin_be.domain.monitoring.dto.response.MyGpuUsageResponseDTO;
 import DGU_AI_LAB.admin_be.domain.monitoring.dto.response.MyGpuUsageResponseDTO.Gpu;
 import DGU_AI_LAB.admin_be.domain.monitoring.dto.response.MyGpuUsageResponseDTO.Process;
 import DGU_AI_LAB.admin_be.domain.nodes.entity.Node;
+import DGU_AI_LAB.admin_be.domain.resourceGroups.entity.ResourceGroup;
 import DGU_AI_LAB.admin_be.domain.nodes.repository.NodeRepository;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Request;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
@@ -39,9 +40,11 @@ import java.util.stream.Collectors;
  * <p>트랜잭션을 길게 잡지 않는다: DB 읽기는 저장소 호출마다 끝나고, Prometheus 호출은 DB 밖에서 한다.
  * 노드별 Prometheus 결과는 짧게 캐시해 사용자가 화면을 열 때마다 질의가 나가지 않게 한다.
  *
- * <p>보여 주는 GPU: config-server가 Pod에 GPU를 줄 때 노드에 등록된 GPU 종류와 같은 모델만 UUID로 넘기므로
- * (NVIDIA_VISIBLE_DEVICES), 같은 규칙으로 그 모델의 GPU만 내 GPU로 본다. 노드가 DB에 없거나 신청 클러스터와
- * 노드의 등록 클러스터가 다르면 지표를 조회하지 않는다. 모델 목록만 비어 있으면 노드의 모든 GPU를 보인다.
+ * <p>보여 주는 GPU: config-server가 Pod에 GPU를 줄 때 신청한 리소스 그룹에 속한 GPU 종류만 UUID로 넘기므로
+ * (NVIDIA_VISIBLE_DEVICES), 같은 규칙으로 그 모델의 GPU만 내 GPU로 본다. 종류가 섞인 노드(LAB5: A6000 + PRO 5000)에서
+ * 노드 전체 종류를 쓰면 받지 않은 다른 종류까지 보이므로 신청 그룹 기준으로 거른다. 그 그룹의 GPU가 노드에 없으면
+ * 노드의 등록 종류로 되돌아간다. 노드가 DB에 없거나 신청 클러스터와 노드의 등록 클러스터가 다르면 지표를 조회하지
+ * 않는다. 모델 목록이 모두 비어 있으면 노드의 모든 GPU를 보인다.
  */
 @Slf4j
 @Service
@@ -118,7 +121,7 @@ public class MyGpuUsageService {
             log.warn("[MY-GPU] 노드 이름과 맞는 GPU 지표가 없음: node={} (DCGM Hostname 라벨과 노드 이름이 다를 수 있다)", node);
         }
 
-        Set<String> modelsWanted = nodeModels(registeredNode);
+        Set<String> modelsWanted = requestModels(registeredNode, request.getResourceGroup());
         String me = ownerKey(request);
         Map<String, List<Process>> mine = new HashMap<>();
         Map<String, Double> otherMem = new HashMap<>();
@@ -187,9 +190,13 @@ public class MyGpuUsageService {
         }
     }
 
-    private static Set<String> nodeModels(Node node) {
-        return node.getGpuModels().stream()
-                .map(MyGpuUsageService::normalizeModel).collect(Collectors.toSet());
+    /** 신청 그룹에 속한 GPU 종류. 그 그룹의 GPU가 노드에 없으면(그룹이 없거나 노드 데이터가 바뀐 경우) 노드 전체 종류를 쓴다. */
+    static Set<String> requestModels(Node node, ResourceGroup group) {
+        List<String> models = group == null ? List.of() : node.getGpuModels(group);
+        if (models == null || models.isEmpty()) {
+            models = node.getGpuModels();
+        }
+        return models.stream().map(MyGpuUsageService::normalizeModel).collect(Collectors.toSet());
     }
 
     /** config-server의 normalize_gpu_model과 같은 규칙: 제조사·제품군 낱말을 빼고 남은 낱말이 같으면 같은 모델. */
