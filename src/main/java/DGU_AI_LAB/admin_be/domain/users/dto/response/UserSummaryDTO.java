@@ -27,6 +27,8 @@ public record UserSummaryDTO(
         Boolean isActive,
         @Schema(description = "우분투 계정 상태(NONE·ACTIVE·RELEASING). RELEASING이면 회수 작업이 도는 중", example = "ACTIVE")
         String ubuntuAccountStatus,
+        @Schema(description = "우분투 유저네임. 아직 정하지 않았으면 null", example = "test2014", nullable = true)
+        String ubuntuUsername,
         @Schema(description = "계정 생성 일시", example = "2026-01-09T15:25:28")
         LocalDateTime createdAt,
         @Schema(description = "계정 수정 일시", example = "2026-01-09T15:25:28")
@@ -43,6 +45,7 @@ public record UserSummaryDTO(
                 .department(user.getDepartment())
                 .isActive(user.getIsActive())
                 .ubuntuAccountStatus(user.getUbuntuAccountStatus().name())
+                .ubuntuUsername(user.getUbuntuUsername())
                 .createdAt(user.getCreatedAt())
                 .updatedAt(user.getUpdatedAt())
                 .build();
