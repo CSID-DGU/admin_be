@@ -50,7 +50,7 @@ public class UserGuideMailer {
         String extraPorts = PodPortUtils.formatExtraPortSummary(allPorts);
 
         String subject = messageUtils.get("email.container.created.subject", serverName);
-        String body = messageUtils.get("email.container.created.body",
+        String body = messageUtils.getFor(serverName, "email.container.created.body",
                 user.getName(),                                        // {0}
                 image.getImageName() + ":" + image.getImageVersion(),  // {1}
                 request.getUbuntuUsername(),                           // {2}
@@ -77,7 +77,7 @@ public class UserGuideMailer {
         String jupyterPort = serverProfileRegistry.publicPort(serverName, externalPortOf(allPorts, "jupyter"));
 
         String subject = messageUtils.get("email.container.ports-changed.subject", serverName);
-        String body = messageUtils.get("email.container.ports-changed.body",
+        String body = messageUtils.getFor(serverName, "email.container.ports-changed.body",
                 user.getName(),                                   // {0}
                 request.getUbuntuUsername(),                      // {1}
                 sshPort,                                          // {2}
@@ -104,7 +104,7 @@ public class UserGuideMailer {
                 .collect(Collectors.joining(", "));
 
         String subject = messageUtils.get("email.container.extra-ports-changed.subject", serverName);
-        String body = messageUtils.get("email.container.extra-ports-changed.body",
+        String body = messageUtils.getFor(serverName, "email.container.extra-ports-changed.body",
                 user.getName(),                                   // {0}
                 request.getUbuntuUsername(),                      // {1}
                 resolveHostIp(serverName),                        // {2}
@@ -139,7 +139,7 @@ public class UserGuideMailer {
         String podName = request.getPodName() != null ? request.getPodName() : "미배정";
 
         String subject = messageUtils.get("email.container.extended.subject", serverName);
-        String body = messageUtils.get("email.container.extended.body",
+        String body = messageUtils.getFor(serverName, "email.container.extended.body",
                 user.getName(),                              // {0}
                 serverName,                                  // {1}
                 request.getUbuntuUsername(),                 // {2}
@@ -166,7 +166,7 @@ public class UserGuideMailer {
         String serverName = request.getServerName();
 
         String subject = messageUtils.get("email.request.rejected.subject", serverName);
-        String body = messageUtils.get("email.request.rejected.body",
+        String body = messageUtils.getFor(serverName, "email.request.rejected.body",
                 user.getName(),    // {0}
                 serverName,        // {1}
                 NotificationText.orNone(adminComment)); // {2}
@@ -179,7 +179,7 @@ public class UserGuideMailer {
         String changeType = changeRequest.getChangeType().label();
 
         String subject = messageUtils.get("email.modification.rejected.subject", changeType);
-        String body = messageUtils.get("email.modification.rejected.body",
+        String body = messageUtils.getFor(serverOf(changeRequest), "email.modification.rejected.body",
                 user.getName(),    // {0}
                 changeType,        // {1}
                 NotificationText.orNone(adminComment)); // {2}
@@ -196,7 +196,7 @@ public class UserGuideMailer {
         String changeType = changeRequest.getChangeType().label();
 
         String subject = messageUtils.get("email.modification.approved.subject", changeType);
-        String body = messageUtils.get("email.modification.approved.body",
+        String body = messageUtils.getFor(serverOf(changeRequest), "email.modification.approved.body",
                 user.getName(),    // {0}
                 changeType,        // {1}
                 NotificationText.orNone(adminComment)); // {2}
@@ -216,12 +216,25 @@ public class UserGuideMailer {
                 .collect(Collectors.joining("\n"));
 
         String subject = messageUtils.get("email.modification.approved.subject", changeType);
-        String body = messageUtils.get("email.modification.approved.group.body",
+        String body = messageUtils.getFor(serverOf(changeRequest), "email.modification.approved.group.body",
                 user.getName(),    // {0}
                 changeType,        // {1}
                 NotificationText.orNone(adminComment), // {2}
                 shareCommands);    // {3}
 
         alarmService.mailUser(user.getName(), user.getEmail(), subject, body);
+    }
+
+    /**
+     * 변경 요청이 걸린 신청의 서버. 문의 폼을 고르는 데만 쓰므로, 신청을 읽지 못하면(연결 없음·세션 밖 지연 로딩) 기본 폼으로 둔다.
+     */
+    private static String serverOf(ChangeRequest changeRequest) {
+        try {
+            Request request = changeRequest.getRequest();
+            return request == null ? null : request.getServerName();
+        } catch (RuntimeException e) {
+            log.debug("변경 요청의 서버를 읽지 못해 기본 문의 폼을 넣음: {}", e.getMessage());
+            return null;
+        }
     }
 }

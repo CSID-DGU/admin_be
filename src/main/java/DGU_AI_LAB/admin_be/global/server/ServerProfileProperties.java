@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.Map;
@@ -27,11 +28,16 @@ import java.util.Map;
  *     LAB:
  *       public-host: 203.0.113.10
  *       admin-channel: lab-admin
+ *       inquiry-form-url: https://forms.gle/lab-form  # 생략하면 app.inquiry-form-url
  *       port-forwarding:
  *         node-port-base: 30130
  *         public-port-base: 9400
  *         size: 2638
+ *   inquiry-form-url: https://forms.gle/default-form   # 서버를 모르는 안내(계정·비밀번호 등)와 폼을 따로 두지 않은 서버
  * </pre>
+ *
+ * <p>사용자 안내 문구의 {@code [[INQUIRY_FORM_URL]]} 자리에는 그 안내가 속한 서버의 문의 폼 주소가 들어간다
+ * ({@link DGU_AI_LAB.admin_be.global.util.MessageUtils}). 서버마다 오류 신고 폼이 달라서 문구 양식을 서버별로 나누지 않고 주소만 설정으로 둔다.
  *
  * <p>같은 키 이름으로 {@code slack-channel-id.<키>}에 Slack 채널 ID를 적어 두면(선택) 신청서를 봇으로 올리고, 그 신청의
  * 취소 알림을 신청서 메시지의 스레드 댓글로 단다. 봇이 그 채널에 들어가 있어야 하며, 안 되면 webhook으로 대신 보낸다.
@@ -41,12 +47,29 @@ import java.util.Map;
  */
 @Validated
 @ConfigurationProperties(prefix = "app")
-public record ServerProfileProperties(@NotEmpty Map<String, @Valid Server> servers) {
+public record ServerProfileProperties(@NotEmpty Map<String, @Valid Server> servers, String inquiryFormUrl) {
+
+    @ConstructorBinding
+    public ServerProfileProperties {
+    }
+
+    public ServerProfileProperties(Map<String, Server> servers) {
+        this(servers, null);
+    }
 
     public record Server(@NotBlank String publicHost,
                          @NotBlank String adminChannel,
                          String requestChannel,
-                         @Valid PortForwarding portForwarding) {
+                         @Valid PortForwarding portForwarding,
+                         String inquiryFormUrl) {
+
+        @ConstructorBinding
+        public Server {
+        }
+
+        public Server(String publicHost, String adminChannel, String requestChannel, PortForwarding portForwarding) {
+            this(publicHost, adminChannel, requestChannel, portForwarding, null);
+        }
 
         /** 새 사용 신청서를 보낼 채널. 따로 두지 않았으면 관리 채널로 보낸다. */
         public String requestChannelOrAdmin() {
