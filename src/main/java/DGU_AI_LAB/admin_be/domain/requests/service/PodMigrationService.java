@@ -16,6 +16,7 @@ import DGU_AI_LAB.admin_be.domain.requests.dto.response.CreatePodResponseDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.response.JobStepsResponseDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.response.MigrationResultResponseDTO;
+import DGU_AI_LAB.admin_be.domain.pod.PodPortUtils;
 import DGU_AI_LAB.admin_be.domain.pod.entity.PodExternalPort;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Request;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
@@ -446,14 +447,17 @@ public class PodMigrationService {
                 () -> userGuideMailer.sendContainerPortsChangedEmail(request));
     }
 
+    // 여유 포트는 재생성마다 새 번호를 받고 안내하지 않으므로 "포트가 바뀌었다"는 판단에서 뺀다.
     private static Set<String> portKeys(List<PodExternalPort> ports) {
         return ports.stream()
+                .filter(p -> !PodPortUtils.isSpare(p.getUsagePurpose()))
                 .map(p -> portKey(p.getUsagePurpose(), p.getInternalPort(), p.getExternalPort()))
                 .collect(Collectors.toSet());
     }
 
     private static Set<String> newPortKeys(List<CreatePodResponseDTO.PortInfo> ports) {
         return ports.stream()
+                .filter(p -> !PodPortUtils.isSpare(p.usagePurpose()))
                 .map(p -> portKey(p.usagePurpose(), p.internalPort(), p.externalPort()))
                 .collect(Collectors.toSet());
     }
