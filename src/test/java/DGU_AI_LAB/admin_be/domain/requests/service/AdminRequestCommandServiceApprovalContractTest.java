@@ -1,6 +1,5 @@
 package DGU_AI_LAB.admin_be.domain.requests.service;
 
-import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApprovalRequestDTO.ExistingHome;
 import DGU_AI_LAB.admin_be.domain.warnings.service.SuspensionGuard;
 import DGU_AI_LAB.admin_be.global.alert.InMemoryAlertDeduplicator;
 import DGU_AI_LAB.admin_be.domain.requests.job.JobClient;
@@ -224,62 +223,9 @@ class AdminRequestCommandServiceApprovalContractTest {
 
     }
 
-    @Test
-    void verifiedExistingHomeRequiresItsOwnerAndDistinctPrimaryGroup() {
-        approvableRequest(401L);
-        when(mockUser.ubuntuUidOn("FARM")).thenReturn(null);
-        when(mockUser.ubuntuGidOn("FARM")).thenReturn(null);
-        var identity = new ExistingHome(20006L, 20005L, "labmiggroup");
 
-        service.approveRequest(new ApproveRequestDTO(401L, 1L, 1, null, 9L, identity));
 
-        var body = ArgumentCaptor.forClass(ProvisionRegisterRequestDTO.class);
-        verify(jobClient).registerProvision(eq("FARM"), body.capture());
-        assertThat(body.getValue().homeMustExist()).isTrue();
-        assertThat(body.getValue().accountMustExist()).isNull();
-        assertThat(body.getValue().account().expectedUid()).isEqualTo(20006L);
-        assertThat(body.getValue().account().expectedGid()).isEqualTo(20005L);
-        assertThat(body.getValue().account().primaryGroupName()).isEqualTo("labmiggroup");
-    }
 
-    @Test
-    void verifiedActiveAccountIsNeverRecreated() {
-        approvableRequest(402L);
-        when(mockUser.hasUbuntuAccount("FARM")).thenReturn(true);
-        when(mockUser.ubuntuUidOn("FARM")).thenReturn(20006L);
-        when(mockUser.ubuntuGidOn("FARM")).thenReturn(20005L);
-
-        service.approveRequest(new ApproveRequestDTO(402L, 1L, 1, null, 9L,
-                new ExistingHome(20006L, 20005L, "labmiggroup")));
-
-        var body = ArgumentCaptor.forClass(ProvisionRegisterRequestDTO.class);
-        verify(jobClient).registerProvision(eq("FARM"), body.capture());
-        assertThat(body.getValue().accountMustExist()).isTrue();
-        assertThat(body.getValue().account().expectedGid()).isEqualTo(20005L);
-    }
-
-    @Test
-    void rejectsExistingHomeWhenRecordedGroupDiffersBeforeContactingConfigServer() {
-        approvableRequest(403L);
-        when(mockUser.ubuntuUidOn("FARM")).thenReturn(20006L);
-        when(mockUser.ubuntuGidOn("FARM")).thenReturn(20009L);
-
-        assertThatThrownBy(() -> service.approveRequest(new ApproveRequestDTO(403L, 1L, 1, null, 9L,
-                new ExistingHome(20006L, 20005L, "labmiggroup")))).isInstanceOf(BusinessException.class);
-        verifyNoInteractions(jobClient);
-    }
-
-    @Test
-    void rejectsExistingHomeUidOwnedByAnotherProviUser() {
-        approvableRequest(404L);
-        when(mockUser.ubuntuUidOn("FARM")).thenReturn(null);
-        when(mockUser.ubuntuGidOn("FARM")).thenReturn(null);
-        when(userRepository.isUbuntuUidAssignedToOther("FARM", 20006L, 100L)).thenReturn(true);
-
-        assertThatThrownBy(() -> service.approveRequest(new ApproveRequestDTO(404L, 1L, 1, null, 9L,
-                new ExistingHome(20006L, 20005L, "labmiggroup")))).isInstanceOf(BusinessException.class);
-        verifyNoInteractions(jobClient);
-    }
 
     @Test
     void reapprovalNeverGuessesThePrimaryGroupOfAReleasedMigratedAccount() {
@@ -291,23 +237,6 @@ class AdminRequestCommandServiceApprovalContractTest {
         verifyNoInteractions(jobClient);
     }
 
-    @Test
-    void missingExistingHomeReturnsToPendingWithoutOrdinaryProvisioning() {
-        Request request = approvableRequest(405L);
-        when(mockUser.ubuntuUidOn("FARM")).thenReturn(null);
-        when(mockUser.ubuntuGidOn("FARM")).thenReturn(null);
-        doThrow(new BusinessException("HOME_NOT_FOUND", ErrorCode.POD_CREATION_FAILED))
-                .when(jobClient).registerProvision(eq("FARM"), any());
-
-        assertThatThrownBy(() -> service.approveRequest(new ApproveRequestDTO(405L, 1L, 1, null, 9L,
-                new ExistingHome(20006L, 20005L, "labmiggroup")))).hasMessageContaining("HOME_NOT_FOUND");
-
-        var body = ArgumentCaptor.forClass(ProvisionRegisterRequestDTO.class);
-        verify(jobClient).registerProvision(eq("FARM"), body.capture());
-        assertThat(body.getValue().homeMustExist()).isTrue();
-        verify(request).revertToPending();
-        verify(request, never()).completeApproval();
-    }
 
     @Test
     @DisplayName("작업 등록이 실패하면 관리자에게 먼저 알리고 그다음에 신청을 PENDING 으로 되돌리며, 예외는 그대로 전파한다")

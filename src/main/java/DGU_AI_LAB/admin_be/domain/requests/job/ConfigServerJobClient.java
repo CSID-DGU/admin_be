@@ -57,8 +57,7 @@ public class ConfigServerJobClient implements JobClient {
 
     @Override
     public Long registerProvision(String clusterId, ProvisionRegisterRequestDTO body) {
-        String path = Boolean.TRUE.equals(body.homeMustExist()) ? "/operations/provision/existing-home" : "/operations/provision";
-        return register(clusterId, path, body, body.requestId(), ErrorCode.POD_CREATION_FAILED);
+        return register(clusterId, "/operations/provision", body, body.requestId(), ErrorCode.POD_CREATION_FAILED);
     }
 
     @Override
