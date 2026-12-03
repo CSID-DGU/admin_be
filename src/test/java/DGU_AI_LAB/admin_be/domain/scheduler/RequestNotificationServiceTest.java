@@ -161,7 +161,7 @@ class RequestNotificationServiceTest {
             notificationService.sendPreExpiryNotification(LocalDateTime.now(), "3일");
 
             verify(messageUtils).get(eq("notification.pre-expiry.subject"), eq("3일"));
-            verify(messageUtils).get(eq("notification.pre-expiry.body"),
+            verify(messageUtils).getFor(any(), eq("notification.pre-expiry.body"),
                     eq("유저"), eq("3일"), anyString(), eq("FARM-01"), eq("userx"), eq("홈 안내"));
         }
 

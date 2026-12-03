@@ -32,7 +32,7 @@ public class RequestEventListener {
         recordCleanup(serverName, username);
 
         String subject = messageUtils.get("notification.expired.detail.subject");
-        String message = messageUtils.get("notification.expired.detail.body",
+        String message = messageUtils.getFor(serverName, "notification.expired.detail.body",
                 userName, serverName, username,
                 event.podName(), event.portSummary(), event.expiresAt(), event.homeNotice());
         alarmService.notifyUser(userName, userEmail, subject, message);
@@ -51,7 +51,7 @@ public class RequestEventListener {
         recordCleanup(serverName, username);
 
         String subject = messageUtils.get("notification.deleted.detail.subject");
-        String message = messageUtils.get("notification.deleted.detail.body",
+        String message = messageUtils.getFor(serverName, "notification.deleted.detail.body",
                 userName, serverName, username, event.podName(), event.portSummary(), event.homeNotice());
         alarmService.notifyUser(userName, event.userEmail(), subject, message);
     }

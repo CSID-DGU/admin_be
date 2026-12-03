@@ -23,11 +23,17 @@ public class ServerProfileRegistry {
     static final String WEBHOOK_PREFIX = "slack-webhook-url.";
     static final String CHANNEL_ID_PREFIX = "slack-channel-id.";
 
+    /** 설정에 문의 폼이 하나도 없을 때 쓰는 주소. 서버별 폼이 생기기 전부터 모든 안내에 들어가던 폼이다. */
+    static final String FALLBACK_INQUIRY_FORM_URL = "https://forms.gle/nACaxj2UeJF56V2i7";
+
     private final Map<String, Server> servers = new HashMap<>();
     private final Environment environment;
+    private final String defaultInquiryFormUrl;
 
     public ServerProfileRegistry(ServerProfileProperties properties, Environment environment) {
         this.environment = environment;
+        this.defaultInquiryFormUrl = isBlank(properties.inquiryFormUrl())
+                ? FALLBACK_INQUIRY_FORM_URL : properties.inquiryFormUrl().trim();
         properties.servers().forEach((name, server) -> {
             if (servers.put(normalize(name), server) != null) {
                 throw new IllegalStateException("app.servers에 대소문자만 다른 서버 이름이 겹친다: " + name);
@@ -41,6 +47,22 @@ public class ServerProfileRegistry {
                         + WEBHOOK_PREFIX + server.requestChannelOrAdmin() + " 설정이 없다");
             }
         });
+    }
+
+    /**
+     * 사용자 안내에 넣을 문의(오류 신고) 폼 주소. 서버에 따로 두지 않았거나 서버를 모르면(null) 기본 폼이다.
+     */
+    public String inquiryFormUrl(String serverName) {
+        return Optional.ofNullable(serverName)
+                .flatMap(this::find)
+                .map(Server::inquiryFormUrl)
+                .filter(url -> !isBlank(url))
+                .map(String::trim)
+                .orElse(defaultInquiryFormUrl);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     public Optional<String> publicHost(String serverName) {

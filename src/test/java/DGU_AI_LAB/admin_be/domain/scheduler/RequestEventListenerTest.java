@@ -44,7 +44,7 @@ class RequestEventListenerTest {
     @BeforeEach
     void setUp() {
         when(messageUtils.get("notification.expired.detail.subject")).thenReturn(SUBJECT);
-        when(messageUtils.get(eq("notification.expired.detail.body"), any(), any(), any(), any(), any(), any(), any()))
+        when(messageUtils.getFor(any(), eq("notification.expired.detail.body"), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(BODY);
     }
 
@@ -61,7 +61,7 @@ class RequestEventListenerTest {
     void handleExpiredEvent_passesHomeNoticeToBody() {
         requestEventListener.handleExpiredEvent(EVENT);
 
-        verify(messageUtils).get("notification.expired.detail.body",
+        verify(messageUtils).getFor("server-lab", "notification.expired.detail.body",
                 "홍길동", "server-lab", "user1", "pod-xxx", "ssh(30022)", "2025-12-31", "홈 안내");
     }
 
@@ -71,7 +71,7 @@ class RequestEventListenerTest {
         requestEventListener.handleContainerDeletedEvent(new RequestContainerDeletedEvent(
                 "홍길동", "hong@test.com", "user1", "server-lab", "pod-xxx", "ssh(30022)", "홈 안내"));
 
-        verify(messageUtils).get("notification.deleted.detail.body",
+        verify(messageUtils).getFor("server-lab", "notification.deleted.detail.body",
                 "홍길동", "server-lab", "user1", "pod-xxx", "ssh(30022)", "홈 안내");
     }
 

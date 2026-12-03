@@ -552,7 +552,7 @@ class AlarmServiceTest {
             userGuideMailer.sendContainerCreatedEmail(request, "9100", "9104");
 
             // ssh, jupyter 필터링 후 tensorboard만 {7}로 전달되는지 검증
-            verify(messageUtils).get(eq("email.container.created.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.created.body"),
                     any(), any(), any(), eq("9100"), eq("9104"), any(), any(), eq("tensorboard(9200)"));
         }
 
@@ -570,7 +570,7 @@ class AlarmServiceTest {
 
             userGuideMailer.sendContainerCreatedEmail(request, "9100", "9104");
 
-            verify(messageUtils).get(eq("email.container.created.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.created.body"),
                     any(), any(), any(), any(), any(), any(), any(), eq("없음"));
         }
 
@@ -584,7 +584,7 @@ class AlarmServiceTest {
 
             userGuideMailer.sendContainerCreatedEmail(request, "30022", "30888");
 
-            verify(messageUtils).get(eq("email.container.created.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.created.body"),
                     any(), any(), any(), eq("9322"), eq("30888"), eq("farm.example.org"), any(), any());
         }
 
@@ -600,9 +600,9 @@ class AlarmServiceTest {
             userGuideMailer.sendContainerCreatedEmail(lab, "30022", "30888");
             userGuideMailer.sendContainerCreatedEmail(unknown, "30022", "30888");
 
-            verify(messageUtils).get(eq("email.container.created.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.created.body"),
                     any(), any(), any(), eq("30022"), eq("30888"), eq("lab.example.org"), any(), any());
-            verify(messageUtils).get(eq("email.container.created.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.created.body"),
                     any(), any(), any(), eq("30022"), eq("30888"), eq(""), any(), any());
         }
 
@@ -660,7 +660,7 @@ class AlarmServiceTest {
 
             userGuideMailer.sendContainerPortsChangedEmail(request);
 
-            verify(messageUtils).get(eq("email.container.ports-changed.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.ports-changed.body"),
                     eq("이순신"), eq("testuser"), eq("9310"), eq("9311"), eq("farm.example.org"), eq("tensorboard(30012)"));
             ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
             verify(mailSender).send(captor.capture());
@@ -678,7 +678,7 @@ class AlarmServiceTest {
 
             userGuideMailer.sendContainerPortsChangedEmail(request);
 
-            verify(messageUtils).get(eq("email.container.ports-changed.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.ports-changed.body"),
                     any(), any(), eq("30010"), eq(""), eq("lab.example.org"), eq("없음"));
         }
     }
@@ -700,7 +700,7 @@ class AlarmServiceTest {
 
             userGuideMailer.sendExtraPortsChangedEmail(request);
 
-            verify(messageUtils).get(eq("email.container.extra-ports-changed.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.extra-ports-changed.body"),
                     eq("이순신"), eq("testuser"), eq("farm.example.org"), eq("web(9312)"));
             ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
             verify(mailSender).send(captor.capture());
@@ -718,7 +718,7 @@ class AlarmServiceTest {
 
             userGuideMailer.sendExtraPortsChangedEmail(request);
 
-            verify(messageUtils).get(eq("email.container.extra-ports-changed.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.extra-ports-changed.body"),
                     any(), any(), eq("lab.example.org"), eq("없음"));
         }
     }
@@ -1141,12 +1141,12 @@ class AlarmServiceTest {
             when(messageUtils.get(anyString(), any())).thenReturn("제목");
             when(messageUtils.get("email.modification.approved.group.dir", "teama")).thenReturn("- teama 경로");
             when(messageUtils.get("email.modification.approved.group.dir", "teamb")).thenReturn("- teamb 경로");
-            when(messageUtils.get(eq("email.modification.approved.group.body"), any(), any(), any(), any()))
+            when(messageUtils.getFor(any(), eq("email.modification.approved.group.body"), any(), any(), any(), any()))
                     .thenReturn("본문");
 
             userGuideMailer.sendGroupAddedEmail(changeRequest, "승인", List.of("teama", "teamb"));
 
-            verify(messageUtils).get("email.modification.approved.group.body", "이순신", "공유 그룹 추가", "승인",
+            verify(messageUtils).getFor(null, "email.modification.approved.group.body", "이순신", "공유 그룹 추가", "승인",
                     "- teama 경로\n- teamb 경로");
             ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
             verify(mailSender).send(captor.capture());
@@ -1255,7 +1255,7 @@ class AlarmServiceTest {
             userGuideMailer.sendContainerExtendedEmail(request, null,
                     java.time.LocalDateTime.of(2027, 12, 31, 23, 59, 59));
 
-            verify(messageUtils).get(eq("email.container.extended.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.extended.body"),
                     any(), any(), any(), any(), eq("이전 기록 없음"), any(), any());
         }
 
@@ -1271,7 +1271,7 @@ class AlarmServiceTest {
                     java.time.LocalDateTime.of(2026, 6, 30, 0, 0),
                     java.time.LocalDateTime.of(2027, 12, 31, 23, 59, 59));
 
-            verify(messageUtils).get(eq("email.container.extended.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.extended.body"),
                     any(), any(), any(), any(), eq("2026-06-30"), any(), any());
         }
 
@@ -1287,7 +1287,7 @@ class AlarmServiceTest {
                     java.time.LocalDateTime.of(2026, 6, 30, 0, 0),
                     java.time.LocalDateTime.of(2027, 12, 31, 23, 59, 59));
 
-            verify(messageUtils).get(eq("email.container.extended.body"),
+            verify(messageUtils).getFor(any(), eq("email.container.extended.body"),
                     any(), any(), any(), any(), any(), eq("미배정"), any());
         }
     }
