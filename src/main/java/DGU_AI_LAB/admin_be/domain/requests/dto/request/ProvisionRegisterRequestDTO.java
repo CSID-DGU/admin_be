@@ -3,7 +3,6 @@ package DGU_AI_LAB.admin_be.domain.requests.dto.request;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import DGU_AI_LAB.admin_be.domain.requests.entity.ProvisionApprovalIdentity;
 import java.util.List;
 
 /**
@@ -22,22 +21,8 @@ public record ProvisionRegisterRequestDTO(
         @JsonProperty("request_id") Long requestId,
         String username,
         Account account,
-        @JsonProperty("supplementary_groups") List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups,
-        @JsonProperty("home_must_exist") Boolean homeMustExist,
-        @JsonProperty("account_must_exist") Boolean accountMustExist,
-        @JsonProperty("retry_after_job_id") Long retryAfterJobId
+        @JsonProperty("supplementary_groups") List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups
 ) {
-    public ProvisionRegisterRequestDTO(Long requestId, String username, Account account,
-                                      List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups,
-                                      Boolean homeMustExist, Boolean accountMustExist) {
-        this(requestId, username, account, supplementaryGroups, homeMustExist, accountMustExist, null);
-    }
-    public ProvisionApprovalIdentity approvalIdentity() {
-        if (!Boolean.TRUE.equals(homeMustExist)) return null;
-        return new ProvisionApprovalIdentity(username, account.expectedUid(), account.expectedGid(), account.primaryGroupName(),
-                account.gecos(), true, Boolean.TRUE.equals(accountMustExist), account.supplementaryGroups(), supplementaryGroups);
-    }
-
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Account(
             @JsonProperty("passwd_hash") String passwordHash,
@@ -52,29 +37,14 @@ public record ProvisionRegisterRequestDTO(
     public static ProvisionRegisterRequestDTO withAccount(UserCreationRequestDTO creation) {
         return new ProvisionRegisterRequestDTO(creation.requestId(), creation.username(),
                 new Account(creation.passwordHash(), creation.gecos(), creation.primaryGroupName(),
-                        creation.supplementaryGroups(), creation.expectedUid(), null), null, null, null);
+                        creation.supplementaryGroups(), creation.expectedUid(), null), null);
     }
 
-    /** 신뢰한 기존 계정과 홈을 반드시 확인한다. 구 Config Server는 전용 등록 경로를 지원하지 않아 실패한다. */
-    public static ProvisionRegisterRequestDTO withExistingHome(UserCreationRequestDTO creation,
-                                                              ApprovalRequestDTO.ExistingHome identity,
-                                                              boolean accountAlreadyActive) {
-        return withExistingHome(creation, identity, accountAlreadyActive, null);
-    }
-
-    public static ProvisionRegisterRequestDTO withExistingHome(UserCreationRequestDTO creation,
-                                                              ApprovalRequestDTO.ExistingHome identity,
-                                                              boolean accountAlreadyActive, Long retryAfterJobId) {
-        return new ProvisionRegisterRequestDTO(creation.requestId(), creation.username(),
-                new Account(creation.passwordHash(), creation.gecos(), identity.primaryGroupName(),
-                        creation.supplementaryGroups(), identity.expectedUid(), identity.expectedGid()),
-                null, true, accountAlreadyActive ? Boolean.TRUE : null, retryAfterJobId);
-    }
 
     /** 계정을 재사용하는 승인 — 컨테이너만 만들고, 보조 그룹을 별도로 추가한다. */
     public static ProvisionRegisterRequestDTO podOnly(Long requestId, String username,
                                                       List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups) {
-        return new ProvisionRegisterRequestDTO(requestId, username, null, supplementaryGroups, null, null);
+        return new ProvisionRegisterRequestDTO(requestId, username, null, supplementaryGroups);
     }
 
     /** 계정을 재사용하는 승인(그룹 없음) — 컨테이너만 만든다. */

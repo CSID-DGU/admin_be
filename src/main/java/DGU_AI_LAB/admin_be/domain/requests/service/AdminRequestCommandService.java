@@ -12,14 +12,12 @@ import DGU_AI_LAB.admin_be.domain.groups.service.PendingGroupService;
 import DGU_AI_LAB.admin_be.domain.pod.entity.PodExternalPort;
 import DGU_AI_LAB.admin_be.domain.pod.repository.PodExternalPortRepository;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApproveRequestDTO;
-import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApprovalRequestDTO.ExistingHome;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ProvisionRegisterRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.RejectRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.UserCreationRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.response.CreatePodResponseDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.response.SaveRequestResponseDTO;
-import DGU_AI_LAB.admin_be.domain.requests.entity.ProvisionApprovalIdentity;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Request;
 import DGU_AI_LAB.admin_be.domain.requests.entity.RequestGroup;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
@@ -43,7 +41,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
-import java.util.Objects;
 
 @Slf4j
 @Service
@@ -55,7 +52,7 @@ public class AdminRequestCommandService {
 
     /** 승인 첫 트랜잭션이 정한 것. 트랜잭션이 끝난 뒤 등록 요청과 응답에 쓴다. */
     private record ApprovalPreparation(Long userId, String username, String serverName,
-                                       UserCreationRequestDTO creation, SaveRequestResponseDTO response, ProvisionApprovalIdentity expected, Long retryAfterJobId) {
+                                       UserCreationRequestDTO creation, SaveRequestResponseDTO response) {
     }
 
     /** 생성 결과 반영 트랜잭션의 결과. saved가 null이고 groupProblem도 null이면 상태가 바뀌어 반영하지 않은 것이다. */
@@ -146,11 +143,6 @@ public class AdminRequestCommandService {
             ResourceGroup resourceGroup = resourceGroupRepository.findById(dto.resourceGroupId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
             requireSameApprovalCluster(req, resourceGroup);
-            Request.ProvisionApproval prior = req.getApproval();
-            Long retryAfterJobId = prior == null ? null : prior.retryableFailureJobId();
-            if (retryAfterJobId != null && dto.existingHome() == null) {
-                throw new BusinessException(ErrorCode.APPROVAL_IDENTITY_CONFLICT);
-            }
             req.markAsProcessing(); // 다른 관리자의 중복 승인 시도 차단
             req.prepareAsyncApproval(image, resourceGroup, dto.adminComment());
             if (dto.professorApprovedByAdminId() != null) {
@@ -174,13 +166,6 @@ public class AdminRequestCommandService {
             }
             // 그룹은 신청·사용자 행 다음에 잠근다(교착 방지 순서). 승인 대기 그룹(gid 없음)은 이름만 보내고,
             // config-server 가 이 작업에서 gid 를 발급해 만든다. 결과의 gid 는 completeApprovalJob 이 채운다.
-            if (dto.existingHome() != null) {
-                // 자동 테스트 신청 재시도는 신뢰한 입력을 별도로 보관하지 않는다.
-                if (req.isTest()) {
-                    throw new BusinessException("기존 홈 연결은 일반 신청의 관리자 승인에서만 사용할 수 있습니다.", ErrorCode.INVALID_INPUT_VALUE);
-                }
-                requireMatchingExistingIdentity(owner, req.getServerName(), dto.existingHome());
-            }
             List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups = pendingGroupService.lockForApproval(req)
                     .stream()
                     .map(g -> new UserCreationRequestDTO.SupplementaryGroup(g.getGroupName(), g.getUbuntuGid()))
@@ -193,16 +178,12 @@ public class AdminRequestCommandService {
                     req.getUbuntuUsername(),
                     false,
                     supplementaryGroups,
-                    dto.existingHome() == null ? previousUbuntuUid(owner, req.getServerName()) : dto.existingHome().expectedUid()
+                    previousUbuntuUid(owner, req.getServerName())
             );
             // 응답은 트랜잭션 안에서 만든다. 밖에서 만들면 DTO가 새로 읽는 lazy 연관(예: user.userGroups)마다
             // 초기화 목록을 따로 맞춰야 하고, 빠뜨리면 승인은 진행됐는데 관리자는 500을 받는다.
-            ProvisionApprovalIdentity expected = dto.existingHome() == null ? null
-                    : ProvisionRegisterRequestDTO.withExistingHome(creation, dto.existingHome(),
-                            owner.hasUbuntuAccount(req.getServerName())).approvalIdentity();
-            req.expectApproval(expected, retryAfterJobId);
             return new ApprovalPreparation(req.getUser().getUserId(), req.getUbuntuUsername(),
-                    req.getServerName(), creation, SaveRequestResponseDTO.fromEntity(req), expected, retryAfterJobId);
+                    req.getServerName(), creation, SaveRequestResponseDTO.fromEntity(req));
         });
         Long requestId = dto.requestId();
         Long userId = prepared.userId();
@@ -218,7 +199,6 @@ public class AdminRequestCommandService {
         // 돌아온 사용자(expected_uid로 예전 uid를 요청)는 번호가 같아 "이어받기"로 보고 둘 다 성공시켜
         // 계정 하나에 컨테이너 두 개가 붙을 수 있다.
         Long jobId;
-        ProvisionApprovalIdentity submitted;
         synchronized (approvalLockFor(userId)) {
             // 내 차례가 왔을 때, 같은 사용자의 다른 신청이 이미 등록 중(PROCESSING)이면 나는 등록을
             // 보내지 않고 물러난다 — 앞선 신청이 끝난 뒤 다시 승인하면 그때는 계정이 생겨 있어 정상적으로
@@ -238,10 +218,6 @@ public class AdminRequestCommandService {
                 reuseAccount = Boolean.TRUE.equals(tx.execute(status -> {
                     User owner = userRepository.findByIdForUpdate(userId)
                             .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-                    if (dto.existingHome() != null) {
-                        // 대기 중 앞선 승인 작업이 계정 번호를 확정했을 수 있다.
-                        requireMatchingExistingIdentity(owner, serverName, dto.existingHome());
-                    }
                     return owner.hasUbuntuAccount(serverName);
                 }));
             } catch (BusinessException e) {
@@ -256,31 +232,17 @@ public class AdminRequestCommandService {
                     prepared.creation().supplementaryGroups();
 
             ProvisionRegisterRequestDTO body;
-            if (dto.existingHome() != null) {
-                body = ProvisionRegisterRequestDTO.withExistingHome(prepared.creation(), dto.existingHome(), reuseAccount, prepared.retryAfterJobId());
-                ProvisionApprovalIdentity outgoing = body.approvalIdentity();
-                if (!outgoing.equals(prepared.expected())) {
-                    tx.executeWithoutResult(status -> {
-                        Request locked = requestRepository.findByIdForUpdate(requestId).orElseThrow();
-                        if (locked.getStatus() != Status.PROCESSING || !prepared.expected().equals(locked.getPendingApprovalIdentity())) {
-                            throw new BusinessException(ErrorCode.INVALID_REQUEST_STATUS);
-                        }
-                        locked.expectApproval(outgoing, prepared.retryAfterJobId());
-                    });
-                }
-            } else if (reuseAccount) {
+            if (reuseAccount) {
                 body = ProvisionRegisterRequestDTO.podOnly(requestId, username, requestGroupsToAdd);
             } else {
                 body = ProvisionRegisterRequestDTO.withAccount(prepared.creation());
             }
-            submitted = body.approvalIdentity();
             jobId = registerProvisionJob(body, requestId, username, serverName);
         }
         // 결과 폴러가 이 번호의 결과만 반영하게 남긴다. 그 사이 상태가 바뀌었으면(거절 등) 건드리지 않는다.
         new TransactionTemplate(transactionManager).execute(status -> {
             requestRepository.findByIdForUpdate(requestId)
-                    .filter(r -> r.getStatus() == Status.PROCESSING && isSameApproval(r, submitted, prepared.retryAfterJobId()))
-                    .filter(r -> r.getJobId() == null || Objects.equals(r.getJobId(), jobId))
+                    .filter(r -> r.getStatus() == Status.PROCESSING)
                     .ifPresent(r -> r.recordJob(jobId));
             return null;
         });
@@ -310,45 +272,17 @@ public class AdminRequestCommandService {
         }
     }
 
-    private void requireMatchingExistingIdentity(User owner, String server, ExistingHome identity) {
-        Long uid = owner.ubuntuUidOn(server);
-        Long gid = owner.ubuntuGidOn(server);
-        if ((uid != null && !uid.equals(identity.expectedUid())) || (gid != null && !gid.equals(identity.expectedGid()))
-                || userRepository.isUbuntuUidAssignedToOther(ClusterId.canonical(server), identity.expectedUid(), owner.getUserId())) {
-            throw new BusinessException("확인한 기존 UID/GID가 이 서버의 Provi 계정 기록과 일치하지 않습니다.", ErrorCode.INVALID_INPUT_VALUE);
-        }
-    }
-
-    /** 등록 응답과 첫 조회가 모두 유실된 뒤의 폴링도 원래 승인 입력과 대조하고 해당 작업 번호만 기록한다. */
-    public boolean recoverStrictJobId(Long requestId, JobResultResponseDTO result) {
-        return Boolean.TRUE.equals(new TransactionTemplate(transactionManager).execute(status -> {
-            Request locked = requestRepository.findByIdForUpdate(requestId).orElse(null);
-            if (locked == null || locked.getStatus() != Status.PROCESSING || locked.getPendingApprovalIdentity() == null
-                    || !result.matchesApproval(requestId, locked.getUbuntuUsername(), locked.getPendingApprovalIdentity(), locked.getApprovalRetryAfterJobId())
-                    || JobResults.isFromOtherJob(locked.getJobId(), result)) return false;
-            locked.recordJob(result.jobId());
-            return true;
-        }));
-    }
 
     private Long registerProvisionJob(ProvisionRegisterRequestDTO body, Long requestId, String username, String serverName) {
         try {
-            Long jobId = jobClient.registerProvision(serverName, body);
-            if (body.approvalIdentity() != null && (jobId == null || jobId <= 0)) {
-                throw new BusinessException(ErrorCode.POD_CREATION_FAILED);
-            }
-            return jobId;
+            return jobClient.registerProvision(serverName, body);
         } catch (Exception e) {
-            if (e instanceof BusinessException rejection && rejection.getErrorCode() == ErrorCode.APPROVAL_IDENTITY_CONFLICT) {
-                revertUnconfirmedAttempt(requestId, body.approvalIdentity(), body.retryAfterJobId());
-                throw rejection;
-            }
-            return registeredJobDespiteFailure(requestId, username, serverName, body.approvalIdentity(), body.retryAfterJobId(), e);
+            return registeredJobDespiteFailure(requestId, username, serverName, e);
         }
     }
 
     /**
-     * 등록 응답을 받지 못했을 때 같은 승인으로 이미 등록된 작업인지 확인한다. 응답만 늦었거나(타임아웃) 앞선 승인이
+     * 등록 요청이 실패로 보였을 때, 실제로 등록된 작업이 도는지 확인한다. 응답만 늦었거나(타임아웃) 앞선 승인이
      * 남긴 작업이 아직 도는 경우(409) 작업은 config-server에 있다 — 그때 신청을 되돌리면 그 작업이 만든 컨테이너를
      * 어떤 신청도 가리키지 않게 된다.
      *
@@ -356,12 +290,11 @@ public class AdminRequestCommandService {
      * @throws RuntimeException 작업이 없거나 끝났으면 PENDING으로 되돌린 뒤, 작업 상태를 모르면 되돌리지 않고
      *                          (재조정 스케줄러가 작업 상태를 보고 판단한다) 원래 오류를 던진다
      */
-    private Long registeredJobDespiteFailure(Long requestId, String username, String serverName,
-                                            ProvisionApprovalIdentity expected, Long generation, Exception cause) {
+    private Long registeredJobDespiteFailure(Long requestId, String username, String serverName, Exception cause) {
         if (JobResults.neverReachedServer(cause)) {
             // 요청이 config-server에 닿지도 않았으므로 작업은 없다. 작업 상태 조회(대개 같은 이유로 실패한다)를
             // 기다리지 않고 바로 되돌린다 — 그러지 않으면 재조정이 돌 때까지 PROCESSING에 갇힌다.
-            return revertUnregistered(requestId, username, serverName, expected, generation, cause);
+            return revertUnregistered(requestId, username, serverName, cause);
         }
         JobResultResponseDTO job;
         try {
@@ -372,58 +305,20 @@ public class AdminRequestCommandService {
                 serverName, username, requestId, cause.getMessage());
             throw asRuntime(cause);
         }
-        if (expected != null && job != null && !JobResults.PHASE_NONE.equals(job.phase())
-                && !job.matchesApproval(requestId, username, expected, generation)) {
-            return unconfirmedRegistration(requestId, username, serverName, cause);
+        if (job != null && JobResults.isRunning(job.phase())) {
+            log.warn("생성 작업 등록 응답은 실패했지만 작업이 도는 중 — 이어받음: requestId={}, jobId={}", requestId, job.jobId(), cause);
+            return job.jobId();
         }
-        if (job != null && (JobResults.isRunning(job.phase()) || JobResults.PHASE_SUCCESS.equals(job.phase())
-                || JobResults.PHASE_UNKNOWN.equals(job.phase()) || JobResults.isDegraded(job)
-                || (expected != null && JobResults.PHASE_FAIL.equals(job.phase())))) {
-            // 구 Config에는 사용자 snapshot이 없다. 일반 승인에서 이미 실행 중인 작업만 기존 방식으로 이어받는다.
-            boolean legacyRunning = expected == null && job.username() == null && job.approvalIdentity() == null
-                    && JobResults.isRunning(job.phase()) && job.jobId() != null && job.jobId() > 0
-                    && String.valueOf(requestId).equals(job.requestId()) && JobResults.KIND_PROVISION.equals(job.kind());
-            if (legacyRunning || job.matchesApproval(requestId, username, expected, generation)) {
-                log.warn("등록 응답 확인 후 기존 생성 작업을 이어받음: requestId={}, jobId={}, phase={}",
-                        requestId, job.jobId(), job.phase());
-                return job.jobId();
-            }
-            return unconfirmedRegistration(requestId, username, serverName, cause);
-        }
-        if (job != null && !JobResults.PHASE_NONE.equals(job.phase()) && !JobResults.PHASE_FAIL.equals(job.phase())) {
-            return unconfirmedRegistration(requestId, username, serverName, cause);
-        }
-        return revertUnregistered(requestId, username, serverName, expected, generation, cause);
-    }
-
-    private Long unconfirmedRegistration(Long requestId, String username, String serverName, Exception cause) {
-        alarmService.alertNeedsAction("notification.admin.approval.register-unconfirmed",
-                serverName, username, requestId, "작업 번호, 승인 정보 또는 성공 UID/GID를 확인할 수 없습니다.");
-        throw asRuntime(cause);
+        return revertUnregistered(requestId, username, serverName, cause);
     }
 
     /** 등록된 작업이 없다 — 아직 아무것도 만들어지지 않았으므로 정리할 자원 없이 되돌린다. */
-    private Long revertUnregistered(Long requestId, String username, String serverName, ProvisionApprovalIdentity expected,
-                                    Long generation, Exception cause) {
+    private Long revertUnregistered(Long requestId, String username, String serverName, Exception cause) {
         log.warn("[보상 트랜잭션] 생성 작업 등록 실패 → 상태 복구 시작: {}", username, cause);
         alarmService.alertNeedsAction("notification.admin.approval.register-failed",
                 serverName, username, requestId, cause.getMessage());
-        revertUnconfirmedAttempt(requestId, expected, generation);
+        revertToPendingIfStillProcessing(requestId, serverName);
         throw asRuntime(cause);
-    }
-
-    private static boolean isSameApproval(Request request, ProvisionApprovalIdentity expected, Long generation) {
-        return Objects.equals(request.getPendingApprovalIdentity(), expected)
-                && (expected == null || Objects.equals(request.getApprovalRetryAfterJobId(), generation));
-    }
-
-    /** 늦게 도착한 이전 등록 오류로 후속 세대를 PENDING으로 되돌리지 않는다. */
-    private void revertUnconfirmedAttempt(Long requestId, ProvisionApprovalIdentity expected, Long generation) {
-        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
-                requestRepository.findByIdForUpdate(requestId)
-                        .filter(r -> r.getStatus() == Status.PROCESSING && r.getJobId() == null)
-                        .filter(r -> isSameApproval(r, expected, generation))
-                        .ifPresent(Request::revertToPending));
     }
 
     private static RuntimeException asRuntime(Exception e) {
@@ -444,7 +339,7 @@ public class AdminRequestCommandService {
         Long gid = user.ubuntuGidOn(serverName);
         if (uid != null && gid != null && !uid.equals(gid)) {
             // 원장에는 번호만 남는다. UID로 기본 그룹을 추측하면 회수 전의 GID가 바뀐다.
-            throw new BusinessException("기존 UID와 GID가 다른 계정입니다. 기본 그룹을 확인해 existingHome으로 승인해 주세요.",
+            throw new BusinessException("기존 UID와 GID가 다른 계정이라 기본 그룹을 추측할 수 없습니다. 기존 홈 연결은 config-server에 직접 요청해 주세요.",
                     ErrorCode.INVALID_INPUT_VALUE);
         }
         return uid;
@@ -715,15 +610,7 @@ public class AdminRequestCommandService {
                         .filter(req -> req.getStatus() == Status.PROCESSING)
                         .filter(req -> !JobResults.isFromOtherJob(req.getJobId(), failedJob))
                         .ifPresent(req -> {
-                            if (failedJob != null && req.getPendingApprovalIdentity() != null) {
-                                if (!Boolean.TRUE.equals(failedJob.approvalRetrySafe())
-                                        || !failedJob.matchesApproval(requestId, req.getUbuntuUsername(), req.getPendingApprovalIdentity(),
-                                                req.getApprovalRetryAfterJobId())) return;
-                                req.revertToPending();
-                                req.rememberRetryableApproval(failedJob.jobId());
-                            } else {
-                                req.revertToPending();
-                            }
+                            req.revertToPending();
                             if (failedJob != null) {
                                 req.recordTestRetryReason(TestPodFailureReason.fromJob(failedJob.errorCode()));
                             }

@@ -57,8 +57,7 @@ public class ConfigServerJobClient implements JobClient {
 
     @Override
     public Long registerProvision(String clusterId, ProvisionRegisterRequestDTO body) {
-        String path = Boolean.TRUE.equals(body.homeMustExist()) ? "/operations/provision/existing-home" : "/operations/provision";
-        return register(clusterId, path, body, body.requestId(), ErrorCode.POD_CREATION_FAILED);
+        return register(clusterId, "/operations/provision", body, body.requestId(), ErrorCode.POD_CREATION_FAILED);
     }
 
     @Override
@@ -131,9 +130,6 @@ public class ConfigServerJobClient implements JobClient {
         BusinessException clusterMismatch = clusterMismatch(body);
         if (clusterMismatch != null) {
             return clusterMismatch;
-        }
-        if (status == HttpStatus.CONFLICT && body.contains("\"APPROVAL_IDENTITY_CONFLICT\"")) {
-            return new BusinessException(ErrorCode.APPROVAL_IDENTITY_CONFLICT);
         }
         if (status == HttpStatus.CONFLICT) {
             return new BusinessException("이미 처리 중인 작업이 있습니다: " + body,
