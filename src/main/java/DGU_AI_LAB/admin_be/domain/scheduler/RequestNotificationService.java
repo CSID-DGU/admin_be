@@ -49,7 +49,7 @@ public class RequestNotificationService {
                 String serverName = request.getServerName();
                 String expireDate = request.getExpiresAt().toLocalDate().toString();
                 String subject = messageUtils.get("notification.pre-expiry.subject", dayLabel);
-                String message = messageUtils.get("notification.pre-expiry.body",
+                String message = messageUtils.getFor(serverName, "notification.pre-expiry.body",
                         user.getName(), dayLabel, expireDate, serverName, request.getUbuntuUsername(),
                         homeRetentionNotice.beforeExpiry(request));
 
