@@ -11,8 +11,6 @@ import DGU_AI_LAB.admin_be.global.cluster.ClusterId;
 import DGU_AI_LAB.admin_be.global.event.RequestRowChangeListener;
 import jakarta.persistence.*;
 import lombok.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
@@ -85,29 +83,6 @@ public class Request extends BaseTimeEntity {
      */
     @Column(name = "job_id")
     private Long jobId;
-
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "pending_approval_identity", columnDefinition = "json")
-    private ProvisionApproval approval;
-
-    /** 진행 중인 승인의 원래 입력과 시도 번호, 또는 안전한 실패 후 다음 관리자 승인이 사용할 작업 번호. */
-    public record ProvisionApproval(ProvisionApprovalIdentity identity, Long retryAfterJobId, Long retryableFailureJobId) {}
-
-    public ProvisionApprovalIdentity getPendingApprovalIdentity() {
-        return approval == null ? null : approval.identity();
-    }
-
-    public Long getApprovalRetryAfterJobId() {
-        return approval == null ? null : approval.retryAfterJobId();
-    }
-
-    public void expectApproval(ProvisionApprovalIdentity identity, Long retryAfterJobId) {
-        approval = identity == null ? null : new ProvisionApproval(identity, retryAfterJobId, null);
-    }
-
-    public void rememberRetryableApproval(Long jobId) {
-        approval = jobId == null ? null : new ProvisionApproval(null, null, jobId);
-    }
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "rsgroup_id", nullable = false)
@@ -210,7 +185,6 @@ public class Request extends BaseTimeEntity {
 
     public void revertToPending() {
         transitionTo(Status.PENDING, "처리 중인 신청만 대기 상태로 되돌릴 수 있습니다.");
-        rememberRetryableApproval(getApprovalRetryAfterJobId());
         // podName/nodeName은 보상 트랜잭션이 이미 지운 리소스를 가리키므로 함께 지운다.
         // UID는 신청이 아니라 User에 영구히 귀속되므로 여기서 다룰 것이 없다.
         this.podName = null;
@@ -272,13 +246,11 @@ public class Request extends BaseTimeEntity {
     /** 등록해 둔 생성 작업이 성공했을 때 승인을 확정한다. 관리자가 고른 값은 이미 반영돼 있다. */
     public void completeApproval() {
         transitionTo(Status.FULFILLED, "처리 중인 신청만 승인을 확정할 수 있습니다.");
-        this.approval = null;
         this.approvedAt = LocalDateTime.now();
     }
 
     public void reject(String comment) {
         transitionTo(Status.DENIED, "대기 또는 처리 중인 신청만 거절할 수 있습니다.");
-        this.approval = null;
         this.adminComment = comment;
     }
 

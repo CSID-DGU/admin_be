@@ -3,7 +3,6 @@ package DGU_AI_LAB.admin_be.domain.requests.dto.request;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import DGU_AI_LAB.admin_be.domain.requests.entity.ProvisionApprovalIdentity;
 import java.util.List;
 
 /**
@@ -24,20 +23,8 @@ public record ProvisionRegisterRequestDTO(
         Account account,
         @JsonProperty("supplementary_groups") List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups,
         @JsonProperty("home_must_exist") Boolean homeMustExist,
-        @JsonProperty("account_must_exist") Boolean accountMustExist,
-        @JsonProperty("retry_after_job_id") Long retryAfterJobId
+        @JsonProperty("account_must_exist") Boolean accountMustExist
 ) {
-    public ProvisionRegisterRequestDTO(Long requestId, String username, Account account,
-                                      List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups,
-                                      Boolean homeMustExist, Boolean accountMustExist) {
-        this(requestId, username, account, supplementaryGroups, homeMustExist, accountMustExist, null);
-    }
-    public ProvisionApprovalIdentity approvalIdentity() {
-        if (!Boolean.TRUE.equals(homeMustExist)) return null;
-        return new ProvisionApprovalIdentity(username, account.expectedUid(), account.expectedGid(), account.primaryGroupName(),
-                account.gecos(), true, Boolean.TRUE.equals(accountMustExist), account.supplementaryGroups(), supplementaryGroups);
-    }
-
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Account(
             @JsonProperty("passwd_hash") String passwordHash,
@@ -59,16 +46,10 @@ public record ProvisionRegisterRequestDTO(
     public static ProvisionRegisterRequestDTO withExistingHome(UserCreationRequestDTO creation,
                                                               ApprovalRequestDTO.ExistingHome identity,
                                                               boolean accountAlreadyActive) {
-        return withExistingHome(creation, identity, accountAlreadyActive, null);
-    }
-
-    public static ProvisionRegisterRequestDTO withExistingHome(UserCreationRequestDTO creation,
-                                                              ApprovalRequestDTO.ExistingHome identity,
-                                                              boolean accountAlreadyActive, Long retryAfterJobId) {
         return new ProvisionRegisterRequestDTO(creation.requestId(), creation.username(),
                 new Account(creation.passwordHash(), creation.gecos(), identity.primaryGroupName(),
                         creation.supplementaryGroups(), identity.expectedUid(), identity.expectedGid()),
-                null, true, accountAlreadyActive ? Boolean.TRUE : null, retryAfterJobId);
+                null, true, accountAlreadyActive ? Boolean.TRUE : null);
     }
 
     /** 계정을 재사용하는 승인 — 컨테이너만 만들고, 보조 그룹을 별도로 추가한다. */

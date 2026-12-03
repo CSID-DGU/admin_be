@@ -34,7 +34,7 @@ public interface RequestRepository extends JpaRepository<Request, Long> {
      * 작업 결과 폴러는 트랜잭션 밖에서 신청의 클러스터를 골라야 한다. ResourceGroup을 함께 읽지 않으면
      * {@code Request.getServerName()}이 지연 로딩 프록시를 열다가 실패해 결과를 영원히 반영하지 못한다.
      */
-    @Query("SELECT r FROM Request r JOIN FETCH r.resourceGroup JOIN FETCH r.user WHERE r.status = :status")
+    @Query("SELECT r FROM Request r JOIN FETCH r.resourceGroup WHERE r.status = :status")
     List<Request> findAllByStatus(@Param("status") Status status);
     List<Request> findAllByTestTrueAndStatusOrderByRequestIdAsc(Status status);
 
