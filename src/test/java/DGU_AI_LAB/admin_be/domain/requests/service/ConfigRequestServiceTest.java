@@ -248,8 +248,9 @@ class ConfigRequestServiceTest {
 
         Node node = mock(Node.class);
         when(node.getNodeId()).thenReturn("farm2");
-        when(node.getNumberGpu()).thenReturn(2);
-        when(node.getGpuModels()).thenReturn(List.of("RTX A5000"));
+        when(node.serves(resourceGroup)).thenReturn(true);
+        when(node.getNumberGpu(resourceGroup)).thenReturn(2);
+        when(node.getGpuModels(resourceGroup)).thenReturn(List.of("RTX A5000"));
         when(node.getCpuCoreCount()).thenReturn(4);
         when(node.getMemorySizeGB()).thenReturn(8);
 

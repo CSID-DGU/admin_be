@@ -48,10 +48,12 @@ public class DashboardService {
                 .filter(rg -> rg != null)
                 .collect(Collectors.toSet());
 
-        Map<Integer, List<Node>> nodesByRsgroupId = nodeRepository
-                .findAllByResourceGroupIn(resourceGroups)
-                .stream()
-                .collect(Collectors.groupingBy(node -> node.getResourceGroup().getRsgroupId()));
+        // 한 노드가 여러 그룹의 신청을 받을 수 있어(GPU 종류가 섞인 노드) 노드의 그룹이 아니라 Node.serves로 가른다.
+        List<Node> candidateNodes = nodeRepository.findAllByResourceGroupIn(resourceGroups);
+        Map<Integer, List<Node>> nodesByRsgroupId = resourceGroups.stream()
+                .collect(Collectors.toMap(ResourceGroup::getRsgroupId,
+                        rg -> candidateNodes.stream().filter(n -> n.serves(rg)).toList(),
+                        (a, b) -> a));
 
         return requests.stream()
                 .map(request -> {

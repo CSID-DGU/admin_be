@@ -51,7 +51,35 @@ class AdminTestPodServiceTest {
         Node n = mock(Node.class);
         when(n.getNodeId()).thenReturn(id);
         when(n.getResourceGroup()).thenReturn(rg);
+        lenient().when(n.servedResourceGroups()).thenReturn(List.of(rg));
         return n;
+    }
+
+    @Test
+    void GPU_종류가_섞인_노드는_리소스_그룹마다_신청을_만든다() {
+        Node lab5 = node("farm5", rg1);
+        when(lab5.servedResourceGroups()).thenReturn(List.of(rg1, rg2));
+        givenBase(List.of(lab5));
+
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, null));
+
+        ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
+        verify(requests, times(2)).saveAndFlush(cap.capture());
+        assertThat(cap.getAllValues()).extracting(Request::getPinnedNode).containsExactly("farm5", "farm5");
+        assertThat(cap.getAllValues()).extracting(Request::getResourceGroup).containsExactly(rg1, rg2);
+    }
+
+    @Test
+    void 섞인_노드도_고른_리소스_그룹만_만든다() {
+        Node lab5 = node("farm5", rg1);
+        when(lab5.servedResourceGroups()).thenReturn(List.of(rg1, rg2));
+        givenBase(List.of(lab5));
+
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, List.of(2), null, null, null));
+
+        ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
+        verify(requests, times(1)).saveAndFlush(cap.capture());
+        assertThat(cap.getValue().getResourceGroup()).isSameAs(rg2);
     }
 
     private void givenBase(List<Node> all) {
