@@ -52,7 +52,7 @@ public record AcceptInfoResponseDTO(
             String node_name,
             @Schema(description = "GPU 수", example = "2")
             int num_gpu,
-            @Schema(description = "이 노드에서 컨테이너에 넣을 GPU 종류. 노드의 같은 종류 GPU가 모두 들어간다", example = "[\"RTX A5000\"]")
+            @Schema(description = "이 노드에서 컨테이너에 넣을 GPU 종류. 신청한 리소스 그룹에 속한 종류만 들어간다", example = "[\"RTX A5000\"]")
             List<String> gpu_models,
             @Schema(description = "CPU 제한 (k8s 포맷)", example = "4000m")
             String cpu_limit,
@@ -100,12 +100,16 @@ public record AcceptInfoResponseDTO(
                     .toList();
         }
 
+        // 한 노드에 종류가 다른 GPU가 섞여 있으면(LAB5) 그룹마다 다른 GPU를 내놓는다. 신청한 그룹의 GPU만 보내야
+        // config-server가 그 종류만 컨테이너에 넣는다 — 노드 전체를 보내면 다른 그룹의 GPU까지 보인다.
+        var resourceGroup = request.getResourceGroup();
         List<GpuNodeDTO> gpuNodeDTOList = nodes.stream()
                 .filter(node -> request.getPinnedNode() == null || request.getPinnedNode().equals(node.getNodeId()))
+                .filter(node -> node.serves(resourceGroup))
                 .map(node -> GpuNodeDTO.builder()
                         .node_name(node.getNodeId())
-                        .num_gpu(node.getNumberGpu())
-                        .gpu_models(node.getGpuModels())
+                        .num_gpu(node.getNumberGpu(resourceGroup))
+                        .gpu_models(node.getGpuModels(resourceGroup))
                         .cpu_limit(node.getCpuCoreCount() * 1000 + "m")
                         .memory_limit(node.getMemorySizeGB() * 1024 + "Mi")
                         .build())
