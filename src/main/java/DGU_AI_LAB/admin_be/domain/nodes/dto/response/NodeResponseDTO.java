@@ -15,8 +15,10 @@ public record NodeResponseDTO(
         String serverName,
         @Schema(description = "소속 리소스 그룹명", example = "3090ti")
         String resourceGroupName,
-        @Schema(description = "메모리 크기(GB)", example = "128")
+        @Schema(description = "메모리 크기(GB). 이 노드 Pod 의 메모리 limit 으로 쓴다", example = "128")
         Integer memorySizeGB,
+        @Schema(description = "Pod 메모리 보장량 request(GB). 비어 있으면 config-server 기본값", example = "32", nullable = true)
+        Integer memoryRequestGB,
         @Schema(description = "CPU 코어 수", example = "32")
         Integer cpuCoreCount,
         @Schema(description = "GPU 개수(노드 전체)", example = "4")
@@ -37,6 +39,7 @@ public record NodeResponseDTO(
                 .serverName(node.getResourceGroup().getServerName())
                 .resourceGroupName(node.getResourceGroup().getResourceGroupName())
                 .memorySizeGB(node.getMemorySizeGB())
+                .memoryRequestGB(node.getMemoryRequestGB())
                 .cpuCoreCount(node.getCpuCoreCount())
                 .numberGpu(node.getNumberGpu())
                 .resourceGroups(node.servedResourceGroups().stream()

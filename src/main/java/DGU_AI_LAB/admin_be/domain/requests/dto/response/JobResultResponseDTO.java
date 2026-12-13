@@ -3,10 +3,7 @@ package DGU_AI_LAB.admin_be.domain.requests.dto.response;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import DGU_AI_LAB.admin_be.domain.requests.entity.ProvisionApprovalIdentity;
-import DGU_AI_LAB.admin_be.domain.requests.job.JobResults;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * 제안 시스템(v2.0) 작업 결과. phase는 none(등록 이력 없음) / START(대기·실행 중) / SUCCESS / FAIL /
@@ -23,30 +20,8 @@ public record JobResultResponseDTO(
         String phase,
         @JsonProperty("error_code") String errorCode,
         @JsonProperty("updated_at") String updatedAt,
-        Result result,
-        String username,
-        @JsonProperty("approval_identity") ProvisionApprovalIdentity approvalIdentity,
-        @JsonProperty("retry_after_job_id") Long retryAfterJobId,
-        @JsonProperty("approval_retry_safe") Boolean approvalRetrySafe
+        Result result
 ) {
-    public JobResultResponseDTO(String requestId, String kind, Long jobId, String phase, String errorCode,
-                                String updatedAt, Result result) {
-        this(requestId, kind, jobId, phase, errorCode, updatedAt, result, null, null, null, null);
-    }
-
-    public boolean matchesApproval(Long id, String owner, ProvisionApprovalIdentity expected, Long generation) {
-        if (!String.valueOf(id).equals(requestId) || !JobResults.KIND_PROVISION.equals(kind)
-                || jobId == null || jobId <= 0 || !Objects.equals(generation, retryAfterJobId)
-                || owner == null || !owner.equals(username)) return false;
-        if (JobResults.PHASE_SUCCESS.equals(phase) && (result == null || result.uid() == null || result.gid() == null)) {
-            return false;
-        }
-        if (expected == null) return approvalIdentity == null;
-        if (!expected.equals(approvalIdentity)) return false;
-        return !JobResults.PHASE_SUCCESS.equals(phase)
-                || (expected.expectedUid().equals(result.uid()) && expected.expectedGid().equals(result.gid()));
-    }
-
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Result(
             Long uid,

@@ -57,7 +57,10 @@ public record AcceptInfoResponseDTO(
             @Schema(description = "CPU 제한 (k8s 포맷)", example = "4000m")
             String cpu_limit,
             @Schema(description = "메모리 제한 (k8s 포맷)", example = "8192Mi")
-            String memory_limit
+            String memory_limit,
+            @Schema(description = "메모리 보장량 request (k8s 포맷). 노드에 값이 없으면 null 이고 config-server 기본값을 쓴다",
+                    example = "32768Mi", nullable = true)
+            String memory_request
     ) {}
 
     @Schema(description = "추가 포트 정보")
@@ -68,6 +71,11 @@ public record AcceptInfoResponseDTO(
             @Schema(description = "포트 사용 목적", example = "jupyter")
             String usage_purpose
     ) {}
+
+    /** 노드에 보장량을 안 정했으면(null 또는 0 이하) null 을 보내 config-server 기본값을 쓰게 한다. */
+    static String memoryRequest(Integer gb) {
+        return gb == null || gb <= 0 ? null : gb * 1024 + "Mi";
+    }
 
     public static AcceptInfoResponseDTO fromEntity(
             String clusterId,
@@ -112,6 +120,7 @@ public record AcceptInfoResponseDTO(
                         .gpu_models(node.getGpuModels(resourceGroup))
                         .cpu_limit(node.getCpuCoreCount() * 1000 + "m")
                         .memory_limit(node.getMemorySizeGB() * 1024 + "Mi")
+                        .memory_request(memoryRequest(node.getMemoryRequestGB()))
                         .build())
                 .toList();
 
