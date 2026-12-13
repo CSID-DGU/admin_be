@@ -33,6 +33,10 @@ public class Node {
     @Column(name = "memory_size_GB", nullable = false)
     private Integer memorySizeGB;
 
+    /** Pod 메모리 request(GB). 비어 있으면 config-server 기본값을 쓴다. memorySizeGB 는 limit 이다. */
+    @Column(name = "memory_request_GB")
+    private Integer memoryRequestGB;
+
     @Column(name = "CPU_core_count", nullable = false)
     private Integer cpuCoreCount;
 
@@ -40,10 +44,12 @@ public class Node {
     private Set<Gpu> gpus = new LinkedHashSet<>();
 
     @Builder
-    public Node(String nodeId, ResourceGroup resourceGroup, Integer memorySizeGB, Integer cpuCoreCount) {
+    public Node(String nodeId, ResourceGroup resourceGroup, Integer memorySizeGB, Integer memoryRequestGB,
+                Integer cpuCoreCount) {
         this.nodeId = nodeId;
         this.resourceGroup = resourceGroup;
         this.memorySizeGB = memorySizeGB;
+        this.memoryRequestGB = memoryRequestGB;
         this.cpuCoreCount = cpuCoreCount;
     }
 

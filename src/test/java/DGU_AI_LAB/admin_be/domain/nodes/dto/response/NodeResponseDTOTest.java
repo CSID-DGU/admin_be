@@ -41,4 +41,15 @@ class NodeResponseDTOTest {
         assertThat(NodeResponseDTO.fromEntity(node).resourceGroups())
                 .containsExactly(new NodeResponseDTO.ServedResourceGroup(6, "RTX A6000 Cluster", 1));
     }
+
+    @Test
+    void 메모리_limit_과_보장량을_함께_준다() {
+        Node node = Node.builder().nodeId("LAB9").resourceGroup(a6000).memorySizeGB(949).memoryRequestGB(32)
+                .cpuCoreCount(32).build();
+
+        NodeResponseDTO dto = NodeResponseDTO.fromEntity(node);
+
+        assertThat(dto.memorySizeGB()).isEqualTo(949);
+        assertThat(dto.memoryRequestGB()).isEqualTo(32);
+    }
 }

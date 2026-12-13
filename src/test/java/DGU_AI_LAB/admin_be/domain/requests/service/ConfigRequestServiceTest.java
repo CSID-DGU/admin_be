@@ -240,7 +240,7 @@ class ConfigRequestServiceTest {
     }
 
     @Test
-    @DisplayName("gpu_nodes는 노드명, GPU 수, k8s 포맷 CPU/메모리 제한을 반환한다")
+    @DisplayName("gpu_nodes는 노드명, GPU 수, k8s 포맷 CPU/메모리 제한과 메모리 보장량을 반환한다")
     void getAcceptInfo_returnsGpuNodesWithK8sFormat() {
         // Given
         String username = "testuser";
@@ -253,6 +253,15 @@ class ConfigRequestServiceTest {
         when(node.getGpuModels(resourceGroup)).thenReturn(List.of("RTX A5000"));
         when(node.getCpuCoreCount()).thenReturn(4);
         when(node.getMemorySizeGB()).thenReturn(8);
+        when(node.getMemoryRequestGB()).thenReturn(4);
+
+        // 보장량을 아직 안 정한 노드: memory_request 는 null 이고 config-server 가 기본값을 쓴다.
+        Node legacyNode = mock(Node.class);
+        when(legacyNode.getNodeId()).thenReturn("farm6");
+        when(legacyNode.serves(resourceGroup)).thenReturn(true);
+        when(legacyNode.getCpuCoreCount()).thenReturn(4);
+        when(legacyNode.getMemorySizeGB()).thenReturn(8);
+        when(legacyNode.getMemoryRequestGB()).thenReturn(null);
 
         ContainerImage image = mock(ContainerImage.class);
         when(image.getImageName()).thenReturn("cuda");
@@ -271,19 +280,21 @@ class ConfigRequestServiceTest {
                 username, FARM, Status.openStatuses()))
                 .thenReturn(List.of(request));
         when(portRequestRepository.findByRequestRequestId(2L)).thenReturn(List.of());
-        when(nodeRepository.findAllByResourceGroup(resourceGroup)).thenReturn(List.of(node));
+        when(nodeRepository.findAllByResourceGroup(resourceGroup)).thenReturn(List.of(node, legacyNode));
 
         // When
         AcceptInfoResponseDTO result = service.getAcceptInfo(FARM, username);
 
         // Then
-        assertThat(result.gpu_nodes()).hasSize(1);
+        assertThat(result.gpu_nodes()).hasSize(2);
         AcceptInfoResponseDTO.GpuNodeDTO gpuNode = result.gpu_nodes().get(0);
         assertThat(gpuNode.node_name()).isEqualTo("farm2");
         assertThat(gpuNode.num_gpu()).isEqualTo(2);
         assertThat(gpuNode.gpu_models()).containsExactly("RTX A5000");
         assertThat(gpuNode.cpu_limit()).isEqualTo("4000m");
         assertThat(gpuNode.memory_limit()).isEqualTo("8192Mi");
+        assertThat(gpuNode.memory_request()).isEqualTo("4096Mi");
+        assertThat(result.gpu_nodes().get(1).memory_request()).isNull();
     }
 
     @Test

@@ -147,7 +147,7 @@ class AdminGpuUsageServiceTest {
     @Test
     @DisplayName("전체 조회는 DB의 모든 노드를 이름순으로 주고, 한 노드가 실패해도 그 노드만 빈 GPU로 표시한다")
     void allNodesOneFailureIsolated() {
-        when(nodeRepository.findAll()).thenReturn(List.of(new Node("farm2", null, 1, 1), new Node("farm1", null, 1, 1)));
+        when(nodeRepository.findAll()).thenReturn(List.of(new Node("farm2", null, 1, null, 1), new Node("farm1", null, 1, null, 1)));
         when(myGpuUsageService.snapshot("farm1")).thenThrow(new RuntimeException("prom down"));
         when(myGpuUsageService.snapshot("farm2")).thenReturn(snap(true, List.of(), Map.of()));
 
