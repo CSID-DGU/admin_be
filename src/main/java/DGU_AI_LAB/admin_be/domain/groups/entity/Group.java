@@ -11,7 +11,10 @@ import java.util.HashSet;
 import java.util.Set;
 
 @Entity
-@Table(name = "`groups`")
+@Table(name = "`groups`", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_groups_server_name", columnNames = {"server_name", "group_name"}),
+        @UniqueConstraint(name = "uk_groups_server_gid", columnNames = {"server_name", "ubuntu_gid"})
+})
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Group {
@@ -21,13 +24,16 @@ public class Group {
     @Column(name = "group_id")
     private Long groupId;
 
+    @Column(name = "server_name", nullable = false, length = 16)
+    private String serverName;
+
     // 그룹명은 인프라(우분투 그룹)와 1:1로 매칭되므로 DB에서도 유일해야 한다.
-    @Column(name = "group_name", unique = true, nullable = false, length = 100)
+    @Column(name = "group_name", nullable = false, length = 100)
     private String groupName;
 
     // 비어 있으면 승인 대기 그룹이다 — "새로 만들기"로 DB 에만 있고 인프라(원장·AD)에는 아직 없다.
     // 이 그룹을 고른 신청의 생성 작업이 성공하면 config-server 가 발급한 gid 로 채운다(assignGid).
-    @Column(name = "ubuntu_gid", unique = true)
+    @Column(name = "ubuntu_gid")
     private Long ubuntuGid;
 
     @OneToMany(mappedBy = "group", cascade = CascadeType.ALL, orphanRemoval = true)
@@ -38,8 +44,17 @@ public class Group {
 
     @Builder
     public Group(String groupName, Long ubuntuGid) {
+        this("FARM", groupName, ubuntuGid);
+    }
+
+    public Group(String serverName, String groupName, Long ubuntuGid) {
+        this.serverName = serverName == null ? "FARM" : serverName.toUpperCase(java.util.Locale.ROOT);
         this.groupName = groupName;
         this.ubuntuGid = ubuntuGid;
+    }
+
+    public String getServerName() {
+        return serverName == null ? "FARM" : serverName;
     }
 
     /** 인프라에 아직 만들어지지 않은 그룹인지. */

@@ -99,7 +99,9 @@ public record SingleChangeRequestDTO(
                     // 계정(User) 단위 현재 그룹이 old value다 — 이 컨테이너만의 그룹이 아니라
                     // 같은 계정이 실제로 AD에 갖고 있는 그룹 전체를 기준으로 비교해야 한다.
                     Set<Long> oldGroupIds = originalRequest.getUser().getUserGroups().stream()
-                            .map(userGroup -> userGroup.getGroup().getUbuntuGid())
+                            .filter(userGroup -> originalRequest.getServerName()
+                                    .equalsIgnoreCase(userGroup.getGroup().getServerName()))
+                            .map(userGroup -> userGroup.getGroup().getGroupId())
                             .collect(Collectors.toSet());
                     yield objectMapper.writeValueAsString(oldGroupIds);
                 }
@@ -191,10 +193,8 @@ public record SingleChangeRequestDTO(
                     if (groupIds.isEmpty()) {
                         throw new BusinessException("그룹 ID 목록은 비어있을 수 없습니다.", ErrorCode.INVALID_INPUT_VALUE);
                     }
-                    // 아직 만들어지지 않은 새 그룹(gid 없음)은 여기서 고를 수 없다 — 새 신청으로만 만들어진다.
-                    // 받아 두면 관리자가 승인할 때에야 실패한다.
-                    if (groupIds.contains(null)) {
-                        throw new BusinessException("아직 만들어지지 않은 그룹은 추가할 수 없습니다.", ErrorCode.INVALID_INPUT_VALUE);
+                    if (groupIds.stream().anyMatch(id -> id == null || id <= 0)) {
+                        throw new BusinessException("그룹 ID는 양수여야 합니다.", ErrorCode.INVALID_INPUT_VALUE);
                     }
                 }
                 case PORT -> PortChangeValue.validated(newValue, OBJECT_MAPPER);

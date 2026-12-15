@@ -37,6 +37,9 @@ public class GroupOperation extends BaseTimeEntity {
     @Column(name = "status", nullable = false, length = 20)
     private GroupOperationStatus status = GroupOperationStatus.PROCESSING;
 
+    @Column(name = "server_name", nullable = false, length = 16)
+    private String serverName;
+
     /** 그룹이 바뀌는 계정의 주인. 생성은 만든 사람이다. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
@@ -69,30 +72,49 @@ public class GroupOperation extends BaseTimeEntity {
     @JoinColumn(name = "requested_by", nullable = false)
     private User requestedBy;
 
-    private GroupOperation(GroupOperationKind kind, User user, String ubuntuUsername, User requestedBy) {
+    private GroupOperation(GroupOperationKind kind, String serverName, User user, String ubuntuUsername, User requestedBy) {
         this.kind = kind;
+        this.serverName = serverName == null ? User.PRIMARY_SERVER : serverName.toUpperCase(java.util.Locale.ROOT);
         this.user = user;
         this.ubuntuUsername = ubuntuUsername;
         this.requestedBy = requestedBy;
     }
 
     public static GroupOperation create(User requester, String groupName, String memberUsername) {
-        GroupOperation operation = new GroupOperation(GroupOperationKind.CREATE, requester, memberUsername, requester);
+        return create(User.PRIMARY_SERVER, requester, groupName, memberUsername);
+    }
+
+    public static GroupOperation create(String serverName, User requester, String groupName, String memberUsername) {
+        GroupOperation operation = new GroupOperation(GroupOperationKind.CREATE, serverName, requester, memberUsername, requester);
         operation.groupName = groupName;
         return operation;
     }
 
     public static GroupOperation add(ChangeRequest changeRequest, User owner, String ubuntuUsername, User admin) {
-        GroupOperation operation = new GroupOperation(GroupOperationKind.ADD, owner, ubuntuUsername, admin);
+        return add(changeRequest, owner, ubuntuUsername, admin, null);
+    }
+
+    /** 새 그룹 생성을 겸하는 ADD는 해당 승인 대기 그룹을 잡업에 고정해 동시 생성을 막는다. */
+    public static GroupOperation add(ChangeRequest changeRequest, User owner, String ubuntuUsername, User admin,
+                                     Group pendingGroup) {
+        GroupOperation operation = new GroupOperation(GroupOperationKind.ADD,
+                changeRequest.getRequest().getServerName(), owner, ubuntuUsername, admin);
         operation.changeRequest = changeRequest;
+        operation.group = pendingGroup;
+        operation.groupName = pendingGroup == null ? null : pendingGroup.getGroupName();
         return operation;
     }
 
     public static GroupOperation remove(User owner, Group group, User admin) {
-        GroupOperation operation = new GroupOperation(GroupOperationKind.REMOVE, owner, owner.getUbuntuUsername(), admin);
+        GroupOperation operation = new GroupOperation(GroupOperationKind.REMOVE, group.getServerName(), owner,
+                owner.ubuntuUsernameOn(group.getServerName()), admin);
         operation.group = group;
         operation.groupName = group.getGroupName();
         return operation;
+    }
+
+    public String getServerName() {
+        return serverName == null ? User.PRIMARY_SERVER : serverName;
     }
 
     public void registered(Long jobId) {

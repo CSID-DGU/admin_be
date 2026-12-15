@@ -38,14 +38,14 @@ class SingleChangeRequestDTOTest {
     }
 
     @Test
-    @DisplayName("GROUP 타입에 gid 없는 그룹(아직 만들어지지 않은 새 그룹)이 섞이면 받을 때 거절한다 — 승인할 때에야 실패하지 않게")
-    void createValidatedChangeRequest_group_pendingGroup_throws() {
+    @DisplayName("GROUP 타입의 DB 그룹 ID 목록에 null이 섞이면 거절한다")
+    void createValidatedChangeRequest_group_nullId_throws() {
         SingleChangeRequestDTO dto = new SingleChangeRequestDTO(1L, ChangeType.GROUP, "[1005,null]", REASON);
 
         assertThatThrownBy(() ->
                 SingleChangeRequestDTO.createValidatedChangeRequest(dto, null, null, null))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("아직 만들어지지 않은 그룹");
+                .hasMessageContaining("양수");
     }
 
     @Test

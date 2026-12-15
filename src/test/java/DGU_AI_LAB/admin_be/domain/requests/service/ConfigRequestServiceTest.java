@@ -119,9 +119,11 @@ class ConfigRequestServiceTest {
         Group ailab = mock(Group.class);
         when(ailab.getUbuntuGid()).thenReturn(2001L);
         when(ailab.getGroupName()).thenReturn("ailab");
+        when(ailab.getServerName()).thenReturn(FARM);
         Group team = mock(Group.class);
         when(team.getUbuntuGid()).thenReturn(70002L);
         when(team.getGroupName()).thenReturn("teamshare_e2e");
+        when(team.getServerName()).thenReturn(FARM);
         UserGroup owned = mock(UserGroup.class);
         when(owned.getGroup()).thenReturn(ailab);
         RequestGroup askedAilab = mock(RequestGroup.class);
@@ -201,10 +203,12 @@ class ConfigRequestServiceTest {
         Group group1 = mock(Group.class);
         when(group1.getUbuntuGid()).thenReturn(10004L);
         when(group1.getGroupName()).thenReturn("hyrn");
+        when(group1.getServerName()).thenReturn(FARM);
 
         Group group2 = mock(Group.class);
         when(group2.getUbuntuGid()).thenReturn(2001L);
         when(group2.getGroupName()).thenReturn("ailab");
+        when(group2.getServerName()).thenReturn(FARM);
 
         // AcceptInfoResponseDTO.groups는 계정(User) 단위 그룹을 읽는다 — request_groups가 아니다.
         UserGroup ug1 = mock(UserGroup.class);

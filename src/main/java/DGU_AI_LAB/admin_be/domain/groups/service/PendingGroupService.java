@@ -102,7 +102,7 @@ public class PendingGroupService {
                 problems.add(group.getGroupName() + ": 결과에 gid 없음");
                 continue;
             }
-            groupRepository.findByUbuntuGid(gid)
+            groupRepository.findByServerNameAndUbuntuGid(group.getServerName(), gid)
                     .filter(other -> !other.getGroupId().equals(group.getGroupId()))
                     .ifPresent(other -> problems.add(String.format(
                             "%s: gid %d 를 이미 그룹 %s 가 씀", group.getGroupName(), gid, other.getGroupName())));

@@ -42,7 +42,7 @@ public record SaveRequestResponseDTO(
         Long ubuntuUid,
         @Schema(description = "Ubuntu primary GID", example = "2001", nullable = true)
         Long ubuntuGid,
-        @Schema(description = "FARM 계정에 이미 들어가 있는 공용 그룹 GID(이 신청이 고른 그룹이 아니다). LAB은 빈 목록", example = "[1005, 1006]")
+        @Schema(description = "신청 대상 클러스터 계정에 이미 들어가 있는 공용 그룹 GID(이 신청이 고른 그룹이 아니다)", example = "[1005, 1006]")
         List<Long> ubuntuGids,
         @Schema(description = "이 신청이 고른 공유 그룹. 새 그룹(pending)은 승인되면 만들어진다")
         List<RequestedGroupDTO> requestedGroups,
@@ -151,7 +151,9 @@ public record SaveRequestResponseDTO(
         return fromEntityWithPorts(request, portMappings, podExternalPorts,
                 request.getRequestGroups().stream().map(RequestGroup::getGroup).toList(),
                 request.getUser() == null ? List.of()
-                        : request.getUser().getUserGroups().stream().map(ug -> ug.getGroup().getUbuntuGid()).toList());
+                        : request.getUser().getUserGroups().stream()
+                                .filter(ug -> request.getServerName().equalsIgnoreCase(ug.getGroup().getServerName()))
+                                .map(ug -> ug.getGroup().getUbuntuGid()).toList());
     }
 
     /** 목록 조회처럼 신청마다 그룹을 따로 읽지 않도록, 미리 모아 둔 신청 그룹과 계정 그룹 GID를 받는다. */
@@ -184,7 +186,7 @@ public record SaveRequestResponseDTO(
                 .ubuntuUsername(request.getUbuntuUsername())
                 .ubuntuUid(request.getUbuntuUid())
                 .ubuntuGid(request.getUbuntuGid())
-                .ubuntuGids(User.PRIMARY_SERVER.equalsIgnoreCase(request.getServerName()) ? ubuntuGids : List.of())
+                .ubuntuGids(ubuntuGids)
                 .requestedGroups(requestedGroups.stream()
                         .map(RequestedGroupDTO::fromEntity)
                         .sorted(Comparator.comparing(RequestedGroupDTO::groupName))

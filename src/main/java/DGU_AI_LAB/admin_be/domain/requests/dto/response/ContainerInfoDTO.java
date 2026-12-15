@@ -25,7 +25,7 @@ public record ContainerInfoDTO(
         String podName,
         @Schema(description = "배포된 노드명", example = "farm1")
         String nodeName,
-        @Schema(description = "FARM 공용 그룹의 Ubuntu GID 목록. LAB은 빈 목록", example = "[1005, 1006]")
+        @Schema(description = "신청 대상 클러스터 공용 그룹의 Ubuntu GID 목록", example = "[1005, 1006]")
         List<Long> ubuntuGids,
         @Schema(description = "리소스 그룹 ID", example = "1")
         Integer resourceGroupId,
@@ -60,11 +60,10 @@ public record ContainerInfoDTO(
                 .ubuntuUsername(request.getUbuntuUsername())
                 .podName(request.getPodName())
                 .nodeName(request.getNodeName())
-                .ubuntuGids(User.PRIMARY_SERVER.equalsIgnoreCase(request.getServerName())
-                        ? request.getUser().getUserGroups().stream()
+                .ubuntuGids(request.getUser().getUserGroups().stream()
+                                .filter(ug -> request.getServerName().equalsIgnoreCase(ug.getGroup().getServerName()))
                                 .map(ug -> ug.getGroup().getUbuntuGid())
-                                .toList()
-                        : List.of())
+                                .toList())
                 .resourceGroupId(request.getResourceGroup() != null
                         ? request.getResourceGroup().getRsgroupId()
                         : null)

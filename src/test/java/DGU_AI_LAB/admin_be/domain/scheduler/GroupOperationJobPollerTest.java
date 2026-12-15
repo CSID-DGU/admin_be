@@ -45,6 +45,7 @@ class GroupOperationJobPollerTest {
         GroupOperation operation = mock(GroupOperation.class);
         when(operation.getGroupOperationId()).thenReturn(operationId);
         when(operation.getJobId()).thenReturn(JOB_ID);
+        when(operation.getServerName()).thenReturn("FARM");
         return operation;
     }
 

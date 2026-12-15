@@ -962,7 +962,7 @@ class AdminRequestCommandServiceTest {
             Long requestId = 305L;
             Request request = processingRequest(requestId);
             choose(request, requestId, pending);
-            when(groupRepository.findByUbuntuGid(2001L)).thenReturn(Optional.of(created));
+            when(groupRepository.findByServerNameAndUbuntuGid("FARM", 2001L)).thenReturn(Optional.of(created));
 
             service.completeApprovalJob(requestId, new JobResultResponseDTO.Result(
                     50001L, 50001L, "ailab-testuser-abcd", "farm2", List.of(),
