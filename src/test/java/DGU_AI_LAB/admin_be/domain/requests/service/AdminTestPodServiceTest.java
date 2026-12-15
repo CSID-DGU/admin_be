@@ -168,6 +168,7 @@ class AdminTestPodServiceTest {
     private Group group(long id) {
         Group g = mock(Group.class);
         when(g.getGroupId()).thenReturn(id);
+        when(g.getServerName()).thenReturn("FARM");
         return g;
     }
 
@@ -223,13 +224,29 @@ class AdminTestPodServiceTest {
     }
 
     @Test
-    void LAB에는_FARM_공유그룹을_보내지_않는다() {
+    void LAB에는_LAB_공유그룹만_붙인다() {
         givenBase(List.of(node("lab1", lab)));
+        Group labGroup = mock(Group.class);
+        when(labGroup.getGroupId()).thenReturn(3L);
+        when(labGroup.getServerName()).thenReturn("LAB");
+        when(groups.findAllByIdForUpdate(any())).thenReturn(List.of(labGroup));
+
+        service.create(1L, new TestPodCreateRequestDTO("LAB", 9L, null, null, null, List.of(3L)));
+
+        ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
+        verify(requests).saveAndFlush(cap.capture());
+        assertThat(cap.getValue().getRequestGroups()).extracting(rg -> rg.getGroup()).containsExactly(labGroup);
+    }
+
+    @Test
+    void LAB에_FARM_공유그룹을_고르면_거절한다() {
+        givenBase(List.of(node("lab1", lab)));
+        Group farmGroup = group(3L);
+        when(groups.findAllByIdForUpdate(any())).thenReturn(List.of(farmGroup));
 
         assertThatThrownBy(() -> service.create(1L,
                 new TestPodCreateRequestDTO("LAB", 9L, null, null, null, List.of(3L))))
                 .isInstanceOf(BusinessException.class);
-        verify(groups, never()).findAllByIdForUpdate(any());
         verify(requests, never()).saveAndFlush(any(Request.class));
     }
 }

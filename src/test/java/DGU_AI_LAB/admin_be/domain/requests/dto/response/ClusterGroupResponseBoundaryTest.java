@@ -14,47 +14,51 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ClusterGroupResponseBoundaryTest {
 
     @Test
-    @DisplayName("LAB accept-info는 FARM 계정과 신청에 남은 그룹을 config-server에 노출하지 않는다")
-    void acceptInfoForLabHasNoGroups() {
+    @DisplayName("LAB accept-info는 LAB 그룹만 config-server에 노출한다")
+    void acceptInfoForLabHasOnlyLabGroups() {
         Request request = requestOn("LAB");
         User user = request.getUser();
+        Group farm = group("FARM", "farm-team", 1005L);
+        Group lab = group("LAB", "lab-team", 2005L);
+        UserGroup farmMembership = membership(farm);
+        UserGroup labMembership = membership(lab);
+        when(user.getUserGroups()).thenReturn(new LinkedHashSet<>(List.of(farmMembership, labMembership)));
+        when(request.getRequestGroups()).thenReturn(new LinkedHashSet<>());
 
         AcceptInfoResponseDTO response = AcceptInfoResponseDTO.fromEntity(
                 "LAB", request, List.of(), List.of());
 
-        assertThat(response.groups()).isEmpty();
-        verify(user, never()).getUserGroups();
-        verify(request, never()).getRequestGroups();
+        assertThat(response.groups()).containsExactly(new AcceptInfoResponseDTO.GroupDTO(2005L, "lab-team"));
     }
 
     @Test
-    @DisplayName("LAB 컨테이너 정보는 FARM 전역 그룹 카탈로그의 GID를 노출하지 않는다")
-    void containerInfoForLabHasNoUbuntuGids() {
+    @DisplayName("LAB 컨테이너 정보는 LAB 그룹 GID만 노출한다")
+    void containerInfoForLabHasOnlyLabUbuntuGids() {
         Request request = requestOn("LAB");
         User user = request.getUser();
+        UserGroup farmMembership = membership(group("FARM", "farm-team", 1005L));
+        UserGroup labMembership = membership(group("LAB", "lab-team", 2005L));
+        when(user.getUserGroups()).thenReturn(new LinkedHashSet<>(List.of(farmMembership, labMembership)));
 
         ContainerInfoDTO response = ContainerInfoDTO.fromEntity(request, null, null);
 
-        assertThat(response.ubuntuGids()).isEmpty();
-        verify(user, never()).getUserGroups();
+        assertThat(response.ubuntuGids()).containsExactly(2005L);
     }
 
     @Test
-    @DisplayName("LAB 신청 상세는 미리 조회한 FARM 계정 그룹 GID를 노출하지 않는다")
-    void saveRequestResponseForLabHasNoUbuntuGids() {
+    @DisplayName("LAB 신청 상세는 미리 LAB으로 좁혀 조회한 그룹 GID를 유지한다")
+    void saveRequestResponseForLabKeepsScopedUbuntuGids() {
         Request request = requestOn("LAB");
 
         SaveRequestResponseDTO response = SaveRequestResponseDTO.fromEntityWithPorts(
                 request, List.of(), List.of(), List.of(), List.of(1005L, 1006L));
 
-        assertThat(response.ubuntuGids()).isEmpty();
+        assertThat(response.ubuntuGids()).containsExactly(1005L, 1006L);
         assertThat(response.resourceGroup().serverName()).isEqualTo("LAB");
     }
 
@@ -64,6 +68,7 @@ class ClusterGroupResponseBoundaryTest {
         Request request = requestOn(User.PRIMARY_SERVER);
         Group group = mock(Group.class);
         when(group.getUbuntuGid()).thenReturn(1005L);
+        when(group.getServerName()).thenReturn("FARM");
         UserGroup membership = mock(UserGroup.class);
         when(membership.getGroup()).thenReturn(group);
         when(request.getUser().getUserGroups()).thenReturn(new LinkedHashSet<>(List.of(membership)));
@@ -71,6 +76,16 @@ class ClusterGroupResponseBoundaryTest {
         assertThat(ContainerInfoDTO.fromEntity(request, null, null).ubuntuGids()).containsExactly(1005L);
         assertThat(SaveRequestResponseDTO.fromEntityWithPorts(
                 request, List.of(), List.of(), List.of(), List.of(1005L)).ubuntuGids()).containsExactly(1005L);
+    }
+
+    private static Group group(String serverName, String name, Long gid) {
+        return new Group(serverName, name, gid);
+    }
+
+    private static UserGroup membership(Group group) {
+        UserGroup membership = mock(UserGroup.class);
+        when(membership.getGroup()).thenReturn(group);
+        return membership;
     }
 
     private static Request requestOn(String clusterId) {

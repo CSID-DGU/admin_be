@@ -152,15 +152,22 @@ class UserTest {
         }
 
         @Test
-        @DisplayName("계정을 회수하면 그룹 소속도 비운다 — AD 사용자째 지워져 소속도 함께 사라진다")
+        @DisplayName("계정을 회수하면 해당 서버의 그룹 소속만 비운다 — 다른 AD 원장은 보존한다")
         void releaseUbuntuAccount_clearsGroups() {
             user.assignUbuntuAccount(20001L, 20001L);
-            user.addGroupIfAbsent(Group.builder().groupName("team").ubuntuGid(70001L).build());
+            user.assignUbuntuAccount("LAB", 10002L, 10002L);
+            Group farm = new Group("FARM", "farm-team", 70001L);
+            Group lab = new Group("LAB", "lab-team", 70001L);
+            setGroupId(farm, 1L);
+            setGroupId(lab, 2L);
+            user.addGroupIfAbsent(farm);
+            user.addGroupIfAbsent(lab);
 
             user.beginUbuntuAccountRelease();
             user.releaseUbuntuAccount();
 
-            assertThat(user.getUserGroups()).isEmpty();
+            assertThat(user.getUserGroups()).extracting(userGroup -> userGroup.getGroup().getGroupName())
+                    .containsExactly("lab-team");
         }
 
         @Test
@@ -192,16 +199,22 @@ class UserTest {
         }
 
         @Test
-        @DisplayName("다른 서버 계정을 회수해도 기본 서버의 그룹 소속은 남는다")
+        @DisplayName("다른 서버 계정을 회수하면 그 서버 소속만 지우고 기본 서버 소속은 남긴다")
         void releasingOtherServerKeepsGroups() {
             user.assignUbuntuAccount(User.PRIMARY_SERVER, 20001L, 20001L);
             user.assignUbuntuAccount("LAB", 10002L, 10002L);
-            user.addGroupIfAbsent(Group.builder().groupName("team").ubuntuGid(70001L).build());
+            Group farm = new Group("FARM", "farm-team", 70001L);
+            Group lab = new Group("LAB", "lab-team", 70001L);
+            setGroupId(farm, 1L);
+            setGroupId(lab, 2L);
+            user.addGroupIfAbsent(farm);
+            user.addGroupIfAbsent(lab);
 
             user.beginUbuntuAccountRelease("LAB");
             user.releaseUbuntuAccount("LAB");
 
-            assertThat(user.getUserGroups()).hasSize(1);
+            assertThat(user.getUserGroups()).extracting(userGroup -> userGroup.getGroup().getGroupName())
+                    .containsExactly("farm-team");
             assertThat(user.hasUbuntuAccount(User.PRIMARY_SERVER)).isTrue();
             assertThat(user.isReleasingUbuntuAccount()).isFalse();
         }
@@ -237,6 +250,16 @@ class UserTest {
             assertThat(user.ubuntuUsernameOn("LAB")).isEqualTo("honggildong");
             assertThat(user.beginUbuntuAccountRelease("LAB")).isFalse();
             assertThat(user.hasAnyUbuntuAccountInLedger()).isFalse();
+        }
+    }
+
+    private static void setGroupId(Group group, Long id) {
+        try {
+            java.lang.reflect.Field field = Group.class.getDeclaredField("groupId");
+            field.setAccessible(true);
+            field.set(group, id);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 

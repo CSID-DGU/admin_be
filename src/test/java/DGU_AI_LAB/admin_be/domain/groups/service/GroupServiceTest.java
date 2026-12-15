@@ -94,9 +94,29 @@ class GroupServiceTest {
     }
 
     @Test
+    @DisplayName("같은 그룹명을 FARM과 LAB 각자의 원장에 별도로 만들 수 있다")
+    void sameNameCanExistOnDifferentServers() {
+        when(groupRepository.existsByServerNameAndGroupName("LAB", "vision-lab")).thenReturn(false);
+        when(groupRepository.saveAndFlush(any(Group.class))).thenAnswer(invocation -> {
+            Group saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "groupId", 12L);
+            return saved;
+        });
+
+        GroupResponseDTO response = groupService.createGroup(
+                new CreateGroupRequestDTO("vision-lab", "LAB"), USER_ID);
+
+        assertThat(response.serverName()).isEqualTo("LAB");
+        ArgumentCaptor<Group> saved = ArgumentCaptor.forClass(Group.class);
+        verify(groupRepository).saveAndFlush(saved.capture());
+        assertThat(saved.getValue().getServerName()).isEqualTo("LAB");
+        verify(groupRepository).existsByServerNameAndGroupName("LAB", "vision-lab");
+    }
+
+    @Test
     @DisplayName("이미 있는 이름·계정명과 같은 이름·예약 이름·예전 방식으로 만드는 중인 이름은 만들지 않고 한도도 쓰지 않는다")
     void rejectedNamesAreNotCreated() {
-        when(groupRepository.existsByGroupName("taken")).thenReturn(true);
+        when(groupRepository.existsByServerNameAndGroupName("FARM", "taken")).thenReturn(true);
         when(userRepository.existsByUbuntuUsername("bob")).thenReturn(true);
         when(reservedLinuxNames.contains("video")).thenReturn(true);
         when(operationRepository.existsByKindAndGroupNameAndStatus(

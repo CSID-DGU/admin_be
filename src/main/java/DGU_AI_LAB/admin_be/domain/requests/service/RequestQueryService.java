@@ -35,6 +35,12 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class RequestQueryService {
 
+    private record UserServerKey(Long userId, String serverName) {
+        private UserServerKey {
+            serverName = serverName == null ? "FARM" : serverName.toUpperCase(java.util.Locale.ROOT);
+        }
+    }
+
     private final RequestRepository requestRepository;
     private final ChangeRequestRepository changeRequestRepository;
     private final UserRepository userRepository;
@@ -85,10 +91,10 @@ public class RequestQueryService {
                 .distinct()
                 .toList();
 
-        Map<Long, List<Long>> gidsByUser =
+        Map<UserServerKey, List<Long>> gidsByUserAndServer =
                 userGroupRepository.findAllWithGroupByUserIds(userIds).stream()
                         .collect(Collectors.groupingBy(
-                                ug -> ug.getUser().getUserId(),
+                                ug -> new UserServerKey(ug.getUser().getUserId(), ug.getGroup().getServerName()),
                                 Collectors.mapping(ug -> ug.getGroup().getUbuntuGid(), Collectors.toList())
                         ));
 
@@ -98,7 +104,8 @@ public class RequestQueryService {
                         portMappingsByRequest.getOrDefault(r.getRequestId(), List.of()),
                         podPortsByRequest.getOrDefault(r.getRequestId(), List.of()),
                         groupsByRequest.getOrDefault(r.getRequestId(), List.of()),
-                        r.getUser() == null ? List.of() : gidsByUser.getOrDefault(r.getUser().getUserId(), List.of())
+                        r.getUser() == null ? List.of() : gidsByUserAndServer.getOrDefault(
+                                new UserServerKey(r.getUser().getUserId(), r.getServerName()), List.of())
                 ))
                 .toList();
     }

@@ -15,6 +15,14 @@ public record CreateGroupRequestDTO(
         @NotBlank(message = "그룹명은 필수입니다.")
         @Size(max = 32, message = "그룹명은 32자 이하여야 합니다.")
         @Pattern(regexp = "^[a-z_][a-z0-9_-]*$", message = "그룹명은 소문자나 밑줄로 시작하고 소문자·숫자·밑줄·하이픈만 쓸 수 있습니다.")
-        String groupName
+        String groupName,
+
+        @Schema(description = "그룹을 만들 클러스터", example = "LAB", allowableValues = {"FARM", "LAB"})
+        @Pattern(regexp = "(?i)^(FARM|LAB)$", message = "클러스터는 FARM 또는 LAB이어야 합니다.")
+        String serverName
 ) {
+    /** 이전 FARM 전용 호출과 저장된 테스트의 호환성. 새 호출은 serverName을 명시한다. */
+    public CreateGroupRequestDTO(String groupName) {
+        this(groupName, "FARM");
+    }
 }

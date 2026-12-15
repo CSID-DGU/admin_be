@@ -87,15 +87,13 @@ public class AdminTestPodService {
         if (dto.groupIds() == null || dto.groupIds().isEmpty()) {
             return List.of();
         }
-        // 공유 그룹 원장은 FARM 전용이다. LAB Config Server에는 그룹 동기화가 비활성화되어 있으므로
-        // 조용히 무시하지 않고 요청 자체를 거절해 두 클러스터의 계정 상태가 어긋나지 않게 한다.
-        if (!"FARM".equals(clusterId)) {
-            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
-        }
         var ids = new LinkedHashSet<>(dto.groupIds());
         List<Group> groups = groupRepository.findAllByIdForUpdate(ids);
         if (groups.size() != ids.size()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        if (groups.stream().anyMatch(group -> !clusterId.equalsIgnoreCase(group.getServerName()))) {
+            throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE);
         }
         return groups;
     }

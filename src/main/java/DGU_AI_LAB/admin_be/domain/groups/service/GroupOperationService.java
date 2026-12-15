@@ -41,9 +41,9 @@ import java.util.function.Supplier;
 /**
  * 공용 그룹 작업(멤버 추가·제거)의 진행을 맡는다: 등록 → config-server 작업 → 결과 반영.
  *
- * <p>그룹 생성은 더 이상 작업으로 등록하지 않는다 — DB 에 승인 대기 그룹으로 만들고({@link GroupService#createGroup}),
- * 그 그룹을 고른 신청의 생성 작업이 인프라 그룹을 만든다. CREATE 결과를 반영하는 코드({@link #applyCreate})는 이
- * 변경 전에 등록돼 아직 도는 작업을 끝까지 반영하려고 남겨 둔다. 그런 작업이 남지 않으면 지운다.
+ * <p>그룹 생성 버튼은 DB 에 승인 대기 그룹만 만든다({@link GroupService#createGroup}). 이후 컨테이너 신규 신청은
+ * 컨테이너 생성 작업이, 기존 사용자의 그룹 추가 변경 요청은 이 서비스의 ADD 작업이 인프라 그룹을 만든다.
+ * CREATE 결과를 반영하는 코드는 이 변경 전에 등록돼 아직 도는 작업을 끝까지 반영하려고 남겨 둔다.
  *
  * <p>그룹은 AD·계정 원장·떠 있는 컨테이너에 걸쳐 있다. 요청을 받으면 작업으로 등록만 하고 돌아오고,
  * 결과는 GroupOperationJobPoller 가 {@link #complete}·{@link #fail}로 반영한다. DB(groups·user_groups)는 작업이
@@ -86,15 +86,36 @@ public class GroupOperationService {
      * 호출자의 트랜잭션 안에서 불러야 한다 — 변경 요청과 원본 신청을 잠그고 검증한 그 트랜잭션이다.
      */
     public void startAdd(ChangeRequest changeRequest, Request originalRequest, User admin, String adminComment) {
-        requirePrimaryServer(originalRequest.getServerName());
+        String serverName = originalRequest.getServerName();
         Set<Group> groups = groupsOf(changeRequest);
         // 접수 뒤에 다른 변경 요청이 먼저 승인됐을 수 있어 승인 때 한도를 다시 확인한다.
         groupMembershipPolicy.requireRoomFor(originalRequest.getUser(), groups);
+        Set<Long> currentIds = originalRequest.getUser().getUserGroups().stream()
+                .filter(userGroup -> serverName.equalsIgnoreCase(userGroup.getGroup().getServerName()))
+                .map(userGroup -> userGroup.getGroup().getGroupId())
+                .collect(java.util.stream.Collectors.toSet());
+        List<Group> additions = groups.stream().filter(group -> !currentIds.contains(group.getGroupId())).toList();
+        if (additions.isEmpty()) {
+            throw new BusinessException("새로 추가할 공유 그룹이 없습니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+        List<Group> pending = additions.stream().filter(Group::isPending).toList();
+        if (pending.size() > 1 || (!pending.isEmpty() && additions.size() > 1)) {
+            throw new BusinessException("새 공유 그룹은 다른 그룹과 나누어 하나씩 요청해 주세요.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+        Group pendingGroup = pending.isEmpty() ? null : pending.get(0);
+        if (pendingGroup != null && operationRepository.existsByKindAndGroup_GroupIdAndStatus(
+                GroupOperationKind.ADD, pendingGroup.getGroupId(), GroupOperationStatus.PROCESSING)) {
+            throw new BusinessException(ErrorCode.PENDING_GROUP_IN_PROGRESS);
+        }
         List<String> groupNames = groups.stream().map(Group::getGroupName).toList();
         GroupOperation operation = operationRepository.save(GroupOperation.add(
-                changeRequest, originalRequest.getUser(), originalRequest.getUbuntuUsername(), admin));
-        operation.registered(jobClient.registerGroupChange(User.PRIMARY_SERVER, GroupChangeRegisterRequestDTO.add(
-                operation.getGroupOperationId(), originalRequest.getUbuntuUsername(), groupNames)));
+                changeRequest, originalRequest.getUser(), originalRequest.getUbuntuUsername(), admin, pendingGroup));
+        GroupChangeRegisterRequestDTO body = pending.isEmpty()
+                ? GroupChangeRegisterRequestDTO.add(operation.getGroupOperationId(), originalRequest.getUbuntuUsername(),
+                        additions.stream().map(Group::getGroupName).toList())
+                : GroupChangeRegisterRequestDTO.create(operation.getGroupOperationId(), originalRequest.getUbuntuUsername(),
+                        pending.get(0).getGroupName(), List.of(originalRequest.getUbuntuUsername()));
+        operation.registered(jobClient.registerGroupChange(serverName, body));
         changeRequest.startProcessing(admin, adminComment);
         log.info("[groupOperation] operationId={} 그룹 추가 등록: changeRequestId={}, groups={}",
                 operation.getGroupOperationId(), changeRequest.getChangeRequestId(), groupNames);
@@ -110,7 +131,7 @@ public class GroupOperationService {
                     .orElseThrow(() -> new EntityNotFoundException(ErrorCode.USER_NOT_FOUND));
             Group group = groupRepository.findById(groupId)
                     .orElseThrow(() -> new EntityNotFoundException(ErrorCode.GROUP_NOT_FOUND));
-            if (user.getUbuntuUsername() == null) {
+            if (!user.hasUbuntuAccount(group.getServerName())) {
                 removeFromDb(user, groupId);
                 return GroupOperationResponseDTO.appliedWithoutJob(GroupOperationKind.REMOVE.name(), group.getGroupName());
             }
@@ -120,19 +141,13 @@ public class GroupOperationService {
             }
             GroupOperation operation = operationRepository.save(
                     GroupOperation.remove(user, group, userRepository.getReferenceById(adminId)));
-            operation.registered(jobClient.registerGroupChange(User.PRIMARY_SERVER, GroupChangeRegisterRequestDTO.remove(
-                    operation.getGroupOperationId(), user.getUbuntuUsername(), group.getGroupName())));
+            operation.registered(jobClient.registerGroupChange(group.getServerName(), GroupChangeRegisterRequestDTO.remove(
+                    operation.getGroupOperationId(), user.ubuntuUsernameOn(group.getServerName()), group.getGroupName())));
             return GroupOperationResponseDTO.of(operation, null);
         });
         log.info("[groupOperation] operationId={} 그룹 제거 요청: userId={}, groupId={}, status={}",
                 response.operationId(), userId, groupId, response.status());
         return response;
-    }
-
-    private static void requirePrimaryServer(String serverName) {
-        if (serverName == null || !User.PRIMARY_SERVER.equalsIgnoreCase(serverName)) {
-            throw new BusinessException("공용 그룹 변경은 FARM 계정만 지원합니다.", ErrorCode.INVALID_REQUEST_STATUS);
-        }
     }
 
     /** 작업이 성공했다. 결과를 DB 에 반영한다. 이미 끝난 작업이면 아무것도 하지 않는다. */
@@ -147,7 +162,7 @@ public class GroupOperationService {
                     applyCreate(operation, result);
                     yield null;
                 }
-                case ADD -> applyAdd(operation);
+                case ADD -> applyAdd(operation, result);
                 case REMOVE -> {
                     removeFromDb(lockUser(operation.getUser().getUserId()), operation.getGroup().getGroupId());
                     operation.markApplied();
@@ -200,7 +215,7 @@ public class GroupOperationService {
             }
             Group created = operation.getKind() == GroupOperationKind.CREATE
                     && operation.getStatus() == GroupOperationStatus.APPLIED
-                    ? groupRepository.findByGroupName(operation.getGroupName()).orElse(null)
+                    ? groupRepository.findByServerNameAndGroupName(operation.getServerName(), operation.getGroupName()).orElse(null)
                     : null;
             return GroupOperationResponseDTO.of(operation, created);
         });
@@ -214,19 +229,20 @@ public class GroupOperationService {
             operation.markFailed(ERROR_GID_MISSING);
             return;
         }
-        if (groupRepository.existsByGroupName(operation.getGroupName()) || groupRepository.existsByUbuntuGid(gid)) {
+        if (groupRepository.existsByServerNameAndGroupName(operation.getServerName(), operation.getGroupName())
+                || groupRepository.existsByServerNameAndUbuntuGid(operation.getServerName(), gid)) {
             // 같은 이름을 동시에 만든 다른 요청이 먼저 저장했다. 인프라의 그룹은 그 요청의 것과 같은 하나다.
             operation.markFailed(ERROR_DUPLICATE_GROUP);
             return;
         }
-        groupRepository.save(Group.builder().groupName(operation.getGroupName()).ubuntuGid(gid).build());
+        groupRepository.save(new Group(operation.getServerName(), operation.getGroupName(), gid));
         operation.markApplied();
     }
 
-    private AddedNotice applyAdd(GroupOperation operation) {
+    private AddedNotice applyAdd(GroupOperation operation, JobResultResponseDTO.Result result) {
         ChangeRequest changeRequest = lockChangeRequest(operation);
         User owner = lockUser(operation.getUser().getUserId());
-        if (!Objects.equals(owner.getUbuntuUsername(), operation.getUbuntuUsername())) {
+        if (!Objects.equals(owner.ubuntuUsernameOn(operation.getServerName()), operation.getUbuntuUsername())) {
             // 작업이 도는 사이 계정이 회수됐다. 그룹은 사라진 계정에 더해진 것이라 기록하지 않는다.
             operation.markFailed(ERROR_ACCOUNT_CHANGED);
             changeRequest.returnToPending();
@@ -234,6 +250,18 @@ public class GroupOperationService {
         }
         // 계정(User) 단위로 누적한다 — 같은 계정의 다른 컨테이너에도 이 그룹이 반영된 것으로 보여야 한다.
         Set<Group> groups = groupsOf(changeRequest);
+        List<Group> pending = groups.stream().filter(Group::isPending).toList();
+        if (!pending.isEmpty()) {
+            Long gid = result == null ? null : result.gid();
+            if (pending.size() != 1 || gid == null || gid <= 0
+                    || groupRepository.findByServerNameAndUbuntuGid(operation.getServerName(), gid)
+                            .filter(other -> !other.getGroupId().equals(pending.get(0).getGroupId())).isPresent()) {
+                operation.markFailed(gid == null || gid <= 0 ? ERROR_GID_MISSING : ERROR_DUPLICATE_GROUP);
+                changeRequest.returnToPending();
+                return null;
+            }
+            pending.get(0).assignGid(gid);
+        }
         groups.forEach(owner::addGroupIfAbsent);
         changeRequest.completeProcessing();
         operation.markApplied();
@@ -261,19 +289,23 @@ public class GroupOperationService {
         }
     }
 
-    /** 변경 요청이 더하려는 그룹들(new_value 의 gid 목록). */
+    /** 변경 요청 뒤 계정이 속할 그룹들(new_value 의 DB 그룹 ID 목록). */
     private Set<Group> groupsOf(ChangeRequest changeRequest) {
-        Set<Long> gids;
+        Set<Long> groupIds;
         try {
-            gids = objectMapper.readValue(changeRequest.getNewValue(),
+            groupIds = objectMapper.readValue(changeRequest.getNewValue(),
                     objectMapper.getTypeFactory().constructCollectionType(Set.class, Long.class));
         } catch (JsonProcessingException e) {
             log.error("Failed to parse change request value: {}", e.getMessage());
             throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
         }
-        Set<Group> groups = Set.copyOf(groupRepository.findAllByUbuntuGidIn(gids));
-        if (groups.size() != gids.size()) {
+        Set<Group> groups = Set.copyOf(groupRepository.findAllByIdForUpdate(groupIds));
+        if (groups.size() != groupIds.size()) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        String serverName = changeRequest.getRequest().getServerName();
+        if (serverName == null || groups.stream().anyMatch(group -> !serverName.equalsIgnoreCase(group.getServerName()))) {
+            throw new BusinessException("대상 서버와 공유 그룹의 클러스터가 일치하지 않습니다.", ErrorCode.INVALID_INPUT_VALUE);
         }
         return groups;
     }

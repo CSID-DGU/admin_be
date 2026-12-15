@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -55,10 +56,14 @@ class ChangeRequestDescriberTest {
     @Test
     @DisplayName("공유 그룹 추가는 새로 더해지는 그룹과 지금 그룹을 이름으로 적는다")
     void describesAddedGroups() {
-        user.addGroupIfAbsent(new Group("teamshare", 3001L));
-        when(groupRepository.findAllByUbuntuGidIn(Set.of(3002L))).thenReturn(List.of(new Group("vision<lab>", 3002L)));
+        Group current = new Group("teamshare", 3001L);
+        Group added = new Group("vision<lab>", 3002L);
+        ReflectionTestUtils.setField(current, "groupId", 11L);
+        ReflectionTestUtils.setField(added, "groupId", 12L);
+        user.addGroupIfAbsent(current);
+        when(groupRepository.findAllById(Set.of(12L))).thenReturn(List.of(added));
 
-        String text = describer.describe(change(ChangeType.GROUP, mock(Request.class), "[3001]", "[3001,3002]"));
+        String text = describer.describe(change(ChangeType.GROUP, mock(Request.class), "[11]", "[11,12]"));
 
         // 그룹 이름은 사용자가 정한 글이라 Slack 글로 다듬어 넣는다.
         assertThat(text).isEqualTo("추가 vision&lt;lab&gt; (지금 teamshare)");

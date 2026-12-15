@@ -55,6 +55,8 @@ final class IssuanceSheetRows {
                 text(user.getName()),
                 text(request.getUbuntuUsername()),
                 user.getUserGroups().stream()
+                        .filter(userGroup -> request.getServerName()
+                                .equalsIgnoreCase(userGroup.getGroup().getServerName()))
                         .map(userGroup -> userGroup.getGroup().getGroupName())
                         .sorted().collect(Collectors.joining(", ")),
                 text(request.getNodeName()),

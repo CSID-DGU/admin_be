@@ -375,16 +375,14 @@ public class User extends BaseTimeEntity {
 
     /**
      * 이 서버의 리눅스 계정이 실제로 삭제됐음을 기록한다. 유저네임·UID·GID는 남긴다 — 다시 승인되면 같은 번호·같은 홈으로
-     * 돌아와야 한다. 그룹 소속은 기본 서버 계정을 지울 때만 비운다(AD에서 사용자째 사라지므로). 그룹이 아직 서버별로
-     * 나뉘지 않아, 다른 서버 계정을 지울 때 비우면 기본 서버의 소속이 DB에서만 사라진다.
+     * 돌아와야 한다. AD에서 사용자째 사라지므로 해당 서버 원장의 그룹 소속만 함께 비운다. 다른 서버의 AD·그룹 소속은
+     * 별도 원장이므로 보존한다.
      */
     public void releaseUbuntuAccount(String serverName) {
         UbuntuAccount account = requireAccount(serverName);
         account.release();
         mirrorToLegacyColumns(account);
-        if (account.isServer(PRIMARY_SERVER)) {
-            this.userGroups.clear();
-        }
+        this.userGroups.removeIf(userGroup -> account.isServer(userGroup.getGroup().getServerName()));
     }
 
     private UbuntuAccount requireAccount(String serverName) {

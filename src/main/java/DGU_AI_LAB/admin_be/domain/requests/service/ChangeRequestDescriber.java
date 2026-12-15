@@ -56,10 +56,12 @@ public class ChangeRequestDescriber {
                 objectMapper.getTypeFactory().constructCollectionType(Set.class, Long.class));
         List<Group> current = changeRequest.getRequestedBy().getUserGroups().stream()
                 .map(userGroup -> userGroup.getGroup())
+                .filter(group -> changeRequest.getRequest().getServerName() == null
+                        || changeRequest.getRequest().getServerName().equalsIgnoreCase(group.getServerName()))
                 .toList();
-        Set<Long> currentGids = current.stream().map(Group::getUbuntuGid).collect(Collectors.toSet());
-        Set<Long> addedGids = requested.stream().filter(gid -> !currentGids.contains(gid)).collect(Collectors.toSet());
-        return "추가 " + groupNames(groupRepository.findAllByUbuntuGidIn(addedGids)) + " (지금 " + groupNames(current) + ")";
+        Set<Long> currentIds = current.stream().map(Group::getGroupId).collect(Collectors.toSet());
+        Set<Long> addedIds = requested.stream().filter(id -> !currentIds.contains(id)).collect(Collectors.toSet());
+        return "추가 " + groupNames(groupRepository.findAllById(addedIds)) + " (지금 " + groupNames(current) + ")";
     }
 
     private String describePorts(ChangeRequest changeRequest) throws JsonProcessingException {

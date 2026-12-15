@@ -22,9 +22,8 @@ import java.util.List;
 /**
  * 공용 그룹 조회와 생성. 멤버 추가·제거는 {@link GroupOperationService}가 작업으로 처리한다.
  *
- * <p>생성은 DB 에만 한다(gid 없음 — 승인 대기 그룹). 인프라 그룹은 이 그룹을 고른 신청이 승인될 때 생성 작업이
- * 만들고, 그 결과의 gid 를 {@link PendingGroupService}가 채운다. 관리자가 승인하기 전에는 인프라 자원도 gid 도
- * 쓰지 않는다.
+ * <p>생성은 DB 에만 한다(gid 없음 — 승인 대기 그룹). 신규 컨테이너 신청이나 기존 사용자의 그룹 추가 변경 요청이
+ * 승인될 때 인프라 그룹을 만들고 GID를 확정한다. 관리자가 승인하기 전에는 인프라 자원도 GID도 쓰지 않는다.
  */
 @Slf4j
 @Service
@@ -64,7 +63,12 @@ public class GroupService {
     @Transactional
     public GroupResponseDTO createGroup(CreateGroupRequestDTO dto, Long userId) {
         String name = dto.groupName();
-        if (groupRepository.existsByGroupName(name)) {
+        // 프런트·백엔드 롤링 배포 사이의 이전 FARM 전용 요청은 serverName 이 없다.
+        // 그 요청만 FARM 으로 해석하고, 새 프런트는 FARM/LAB 을 항상 명시한다.
+        String serverName = dto.serverName() == null
+                ? "FARM"
+                : dto.serverName().toUpperCase(java.util.Locale.ROOT);
+        if (groupRepository.existsByServerNameAndGroupName(serverName, name)) {
             throw new BusinessException(ErrorCode.DUPLICATE_GROUP_NAME);
         }
         // AD 에서 사용자와 그룹은 이름 공간을 같이 쓴다. 계정명만 등록하고 아직 승인 전인 사용자도 막아야
@@ -82,14 +86,15 @@ public class GroupService {
         }
         Group group;
         try {
-            group = groupRepository.saveAndFlush(Group.builder().groupName(name).build());
+            group = groupRepository.saveAndFlush(new Group(serverName, name, null));
         } catch (DataIntegrityViolationException e) {
             // 같은 이름을 동시에 만든 다른 요청이 먼저 저장했다.
             throw new BusinessException(ErrorCode.DUPLICATE_GROUP_NAME);
         }
         // 저장까지 된 요청만 센다 — 이름 중복 같은 실패로 한도를 쓰지 않게 한다. 한도를 넘으면 예외로 저장이 되돌려진다.
         groupCreateThrottle.acquire(userId);
-        log.info("[createGroup] 승인 대기 그룹 생성: groupId={}, groupName={}, userId={}", group.getGroupId(), name, userId);
+        log.info("[createGroup] 승인 대기 그룹 생성: groupId={}, server={}, groupName={}, userId={}",
+                group.getGroupId(), serverName, name, userId);
         return GroupResponseDTO.fromEntity(group);
     }
 }

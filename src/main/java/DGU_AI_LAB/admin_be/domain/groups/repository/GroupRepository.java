@@ -17,11 +17,16 @@ import java.util.Set;
 @Repository
 public interface GroupRepository extends JpaRepository<Group, Long> {
     List<Group> findAllByUbuntuGidIn(Set<Long> ubuntuGids);
+    List<Group> findAllByServerNameAndUbuntuGidIn(String serverName, Set<Long> ubuntuGids);
     boolean existsByUbuntuGid(Long ubuntuGid);
+    boolean existsByServerNameAndUbuntuGid(String serverName, Long ubuntuGid);
     Optional<Group> findByUbuntuGid(Long ubuntuGid);
+    Optional<Group> findByServerNameAndUbuntuGid(String serverName, Long ubuntuGid);
     boolean existsByGroupName(String groupName);
+    boolean existsByServerNameAndGroupName(String serverName, String groupName);
 
     Optional<Group> findByGroupName(String groupName);
+    Optional<Group> findByServerNameAndGroupName(String serverName, String groupName);
 
     /**
      * 그룹 행을 잠근다. 승인 대기 그룹은 신청 저장·승인·결과 반영·삭제가 모두 이 잠금 뒤에 서로를 확인한다 —

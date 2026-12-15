@@ -24,4 +24,7 @@ public interface GroupOperationRepository extends JpaRepository<GroupOperation, 
 
     boolean existsByKindAndUser_UserIdAndGroup_GroupIdAndStatus(GroupOperationKind kind, Long userId, Long groupId,
                                                                GroupOperationStatus status);
+
+    boolean existsByKindAndGroup_GroupIdAndStatus(GroupOperationKind kind, Long groupId,
+                                                  GroupOperationStatus status);
 }

@@ -363,7 +363,6 @@ class RequestCommandServiceTest {
             Request request = mock(Request.class);
             when(request.getUser()).thenReturn(owner);
             when(request.getStatus()).thenReturn(Status.FULFILLED);
-            when(request.getServerName()).thenReturn("FARM");
             when(requestRepository.findByIdForUpdate(12L)).thenReturn(Optional.of(request));
             when(changeRequestRepository.existsByRequest_RequestIdAndChangeTypeAndStatus(12L, ChangeType.GROUP, Status.PENDING))
                     .thenReturn(true);
@@ -390,11 +389,12 @@ class RequestCommandServiceTest {
             when(request.getServerName()).thenReturn("FARM");
             when(requestRepository.findByIdForUpdate(14L)).thenReturn(Optional.of(request));
             Group wanted = Group.builder().groupName("ailab").ubuntuGid(1005L).build();
-            when(groupRepository.findAllByUbuntuGidIn(Set.of(1005L))).thenReturn(List.of(wanted));
+            ReflectionTestUtils.setField(wanted, "groupId", 4L);
+            when(groupRepository.findAllByIdForUpdate(Set.of(4L))).thenReturn(List.of(wanted));
             doThrow(new BusinessException(ErrorCode.GROUP_LIMIT_EXCEEDED))
                     .when(groupMembershipPolicy).requireRoomFor(eq(owner), any());
 
-            SingleChangeRequestDTO dto = new SingleChangeRequestDTO(14L, ChangeType.GROUP, "[1005]", REASON);
+            SingleChangeRequestDTO dto = new SingleChangeRequestDTO(14L, ChangeType.GROUP, "[4]", REASON);
 
             assertThatThrownBy(() -> requestCommandService.createSingleChangeRequest(1L, dto))
                     .isInstanceOf(BusinessException.class)
@@ -404,24 +404,54 @@ class RequestCommandServiceTest {
         }
 
         @Test
-        @DisplayName("LAB 신청에는 공용 그룹 변경 요청을 만들 수 없다")
-        void createSingleChangeRequest_groupChangeForLab_isRejected() {
+        @DisplayName("LAB 신청의 공용 그룹 변경 요청은 LAB 그룹으로 받는다")
+        void createSingleChangeRequest_groupChangeForLab_isAccepted() {
             User owner = mock(User.class);
             when(owner.getUserId()).thenReturn(1L);
+            when(owner.getUserGroups()).thenReturn(Set.of());
             Request request = mock(Request.class);
             when(request.getUser()).thenReturn(owner);
             when(request.getStatus()).thenReturn(Status.FULFILLED);
             when(request.getServerName()).thenReturn("LAB");
             when(requestRepository.findByIdForUpdate(15L)).thenReturn(Optional.of(request));
+            Group wanted = new Group("LAB", "lab-team", 1005L);
+            ReflectionTestUtils.setField(wanted, "groupId", 5L);
+            when(groupRepository.findAllByIdForUpdate(Set.of(5L))).thenReturn(List.of(wanted));
 
-            SingleChangeRequestDTO dto = new SingleChangeRequestDTO(15L, ChangeType.GROUP, "[1005]", REASON);
+            SingleChangeRequestDTO dto = new SingleChangeRequestDTO(15L, ChangeType.GROUP, "[5]", REASON);
 
-            assertThatThrownBy(() -> requestCommandService.createSingleChangeRequest(1L, dto))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting(e -> ((BusinessException) e).getErrorCode())
-                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            verify(changeRequestRepository, never()).save(any());
-            verifyNoInteractions(groupRepository, groupMembershipPolicy);
+            requestCommandService.createSingleChangeRequest(1L, dto);
+
+            verify(changeRequestRepository).save(any());
+            verify(groupMembershipPolicy).requireRoomFor(owner, List.of(wanted));
+        }
+
+        @Test
+        @DisplayName("구 화면이 보낸 Ubuntu GID도 대상 클러스터에서 찾아 DB group_id로 정규화해 저장한다")
+        void createSingleChangeRequest_legacyGid_isCanonicalizedToGroupId() throws Exception {
+            User owner = mock(User.class);
+            when(owner.getUserId()).thenReturn(1L);
+            when(owner.getUserGroups()).thenReturn(Set.of());
+            Request request = mock(Request.class);
+            when(request.getUser()).thenReturn(owner);
+            when(request.getStatus()).thenReturn(Status.FULFILLED);
+            when(request.getServerName()).thenReturn("LAB");
+            when(requestRepository.findByIdForUpdate(16L)).thenReturn(Optional.of(request));
+
+            Group wanted = new Group("LAB", "lab-team", 70005L);
+            ReflectionTestUtils.setField(wanted, "groupId", 5L);
+            when(groupRepository.findAllByIdForUpdate(Set.of(70005L))).thenReturn(List.of());
+            when(groupRepository.findAllByServerNameAndUbuntuGidIn("LAB", Set.of(70005L)))
+                    .thenReturn(List.of(wanted));
+            when(groupRepository.findAllByIdForUpdate(Set.of(5L))).thenReturn(List.of(wanted));
+
+            requestCommandService.createSingleChangeRequest(1L,
+                    new SingleChangeRequestDTO(16L, ChangeType.GROUP, "[70005]", REASON));
+
+            ArgumentCaptor<ChangeRequest> saved = ArgumentCaptor.forClass(ChangeRequest.class);
+            verify(changeRequestRepository).save(saved.capture());
+            assertThat(objectMapper.readValue(saved.getValue().getNewValue(), Long[].class))
+                    .containsExactly(5L);
         }
 
         @Test
@@ -479,14 +509,12 @@ class RequestCommandServiceTest {
         }
 
         @Test
-        @DisplayName("그룹 ID 중 존재하지 않는 GID가 있으면 BusinessException을 던진다")
+        @DisplayName("ubuntuGids 중 존재하지 않는 GID가 있으면 BusinessException을 던진다")
         void createRequest_throwsException_whenGroupGidNotFound() {
             User user = userWithUbuntuUsername("newuser");
             ResourceGroup rg = ResourceGroup.builder().resourceGroupName("GPU-A").serverName("FARM").build();
             ContainerImage img = ContainerImage.builder()
                     .imageName("cuda").imageVersion("11.8").cudaVersion("11.8").description("test").build();
-
-            Request savedReq = mock(Request.class);
 
             when(userRepository.findById(1L)).thenReturn(Optional.of(user));
             when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
@@ -498,7 +526,7 @@ class RequestCommandServiceTest {
             when(dto.imageId()).thenReturn(1L);
             // GID 2개 요청했지만 0개만 발견 → 예외 발생 (저장 전)
             when(dto.ubuntuGids()).thenReturn(java.util.Set.of(1001L, 1002L));
-            when(groupRepository.findAllByUbuntuGidIn(any())).thenReturn(List.of());
+            when(groupRepository.findAllByServerNameAndUbuntuGidIn(eq("FARM"), any())).thenReturn(List.of());
 
             assertThatThrownBy(() -> requestCommandService.createRequest(1L, dto))
                     .isInstanceOf(BusinessException.class);
@@ -594,7 +622,7 @@ class RequestCommandServiceTest {
             User user = userWithUbuntuUsername("honggildong");
             SaveRequestRequestDTO dto = stubbedCreate(user);
             when(dto.ubuntuGids()).thenReturn(Set.of(987654L));
-            when(groupRepository.findAllByUbuntuGidIn(any())).thenReturn(List.of());
+            when(groupRepository.findAllByServerNameAndUbuntuGidIn(eq("FARM"), any())).thenReturn(List.of());
 
             assertThatThrownBy(() -> requestCommandService.createRequest(1L, dto))
                     .isInstanceOf(BusinessException.class)
@@ -678,37 +706,46 @@ class RequestCommandServiceTest {
         }
 
         @Test
-        @DisplayName("LAB 신규 신청은 groupIds로 공용 그룹을 고를 수 없다")
-        void createRequest_labWithGroupIds_isRejectedBeforeSave() {
+        @DisplayName("LAB 신규 신청은 LAB groupIds로 공용 그룹을 고를 수 있다")
+        void createRequest_labWithGroupIds_isAccepted() {
             User user = userWithUbuntuUsername("honggildong");
             SaveRequestRequestDTO dto = stubbedCreate(user);
             ResourceGroup lab = ResourceGroup.builder().resourceGroupName("LAB GPU").serverName("LAB").build();
             when(resourceGroupRepository.findById(1)).thenReturn(Optional.of(lab));
+            ReflectionTestUtils.setField(dto.toEntity(null, null, null), "resourceGroup", lab);
+            ReflectionTestUtils.setField(dto.toEntity(null, null, null), "clusterId", "LAB");
+            ReflectionTestUtils.setField(dto.toEntity(null, null, null), "requestId", 81L);
             when(dto.groupIds()).thenReturn(Set.of(3L));
+            Group labGroup = new Group("LAB", "lab-team", 2001L);
+            ReflectionTestUtils.setField(labGroup, "groupId", 3L);
+            when(groupRepository.findAllByIdForUpdate(Set.of(3L))).thenReturn(List.of(labGroup));
 
-            assertThatThrownBy(() -> requestCommandService.createRequest(1L, dto))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting(e -> ((BusinessException) e).getErrorCode())
-                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            verify(requestRepository, never()).saveAndFlush(any());
-            verifyNoInteractions(groupRepository, requestCreateThrottle);
+            requestCommandService.createRequest(1L, dto);
+
+            verify(requestRepository).saveAndFlush(any());
+            verify(groupMembershipPolicy).requireRoomFor(user, List.of(labGroup));
         }
 
         @Test
-        @DisplayName("LAB 신규 신청은 예전 ubuntuGids 필드로도 공용 그룹을 고를 수 없다")
-        void createRequest_labWithLegacyUbuntuGids_isRejectedBeforeSave() {
+        @DisplayName("LAB 신규 신청의 예전 ubuntuGids도 LAB 카탈로그에서만 찾는다")
+        void createRequest_labWithLegacyUbuntuGids_isAccepted() {
             User user = userWithUbuntuUsername("honggildong");
             SaveRequestRequestDTO dto = stubbedCreate(user);
             ResourceGroup lab = ResourceGroup.builder().resourceGroupName("LAB GPU").serverName("LAB").build();
             when(resourceGroupRepository.findById(1)).thenReturn(Optional.of(lab));
+            ReflectionTestUtils.setField(dto.toEntity(null, null, null), "resourceGroup", lab);
+            ReflectionTestUtils.setField(dto.toEntity(null, null, null), "clusterId", "LAB");
+            ReflectionTestUtils.setField(dto.toEntity(null, null, null), "requestId", 82L);
             when(dto.ubuntuGids()).thenReturn(Set.of(2001L));
+            Group labGroup = new Group("LAB", "lab-team", 2001L);
+            ReflectionTestUtils.setField(labGroup, "groupId", 3L);
+            when(groupRepository.findAllByServerNameAndUbuntuGidIn("LAB", Set.of(2001L)))
+                    .thenReturn(List.of(labGroup));
 
-            assertThatThrownBy(() -> requestCommandService.createRequest(1L, dto))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting(e -> ((BusinessException) e).getErrorCode())
-                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            verify(requestRepository, never()).saveAndFlush(any());
-            verifyNoInteractions(groupRepository, requestCreateThrottle);
+            requestCommandService.createRequest(1L, dto);
+
+            verify(requestRepository).saveAndFlush(any());
+            verify(groupRepository).findAllByServerNameAndUbuntuGidIn("LAB", Set.of(2001L));
         }
 
         @Test

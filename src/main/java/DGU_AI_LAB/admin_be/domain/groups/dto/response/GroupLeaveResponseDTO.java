@@ -19,6 +19,8 @@ public record GroupLeaveResponseDTO(
         Long groupId,
         @Schema(description = "나가려는 그룹 이름", example = "vision-lab")
         String groupName,
+        @Schema(description = "그룹 원장 클러스터", example = "LAB")
+        String serverName,
         @Schema(description = "신청 시각")
         LocalDateTime createdAt,
         @Schema(description = "승인·거절 시각. 대기 중이면 null")
@@ -32,6 +34,7 @@ public record GroupLeaveResponseDTO(
                 request.getUser().getName(),
                 request.getGroup().getGroupId(),
                 request.getGroup().getGroupName(),
+                request.getGroup().getServerName(),
                 request.getCreatedAt(),
                 request.getDecidedAt());
     }

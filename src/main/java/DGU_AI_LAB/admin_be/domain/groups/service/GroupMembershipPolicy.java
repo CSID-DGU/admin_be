@@ -22,7 +22,13 @@ public class GroupMembershipPolicy {
      * @throws BusinessException 한도를 넘으면 GROUP_LIMIT_EXCEEDED
      */
     public void requireRoomFor(User user, Collection<Group> groupsToJoin) {
+        Set<String> servers = groupsToJoin.stream().map(Group::getServerName).collect(Collectors.toSet());
+        if (servers.size() > 1) {
+            throw new BusinessException("서로 다른 클러스터의 그룹을 한 번에 추가할 수 없습니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+        String serverName = servers.stream().findFirst().orElse(null);
         Set<Long> current = user.getUserGroups().stream()
+                .filter(ug -> serverName == null || serverName.equalsIgnoreCase(ug.getGroup().getServerName()))
                 .map(ug -> ug.getGroup().getGroupId()).collect(Collectors.toSet());
         long added = groupsToJoin.stream().map(Group::getGroupId).filter(id -> !current.contains(id)).distinct().count();
         if (added > 0 && current.size() + added > MAX_GROUPS_PER_USER) {

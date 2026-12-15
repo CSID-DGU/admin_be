@@ -110,6 +110,7 @@ class GroupOperationServiceTest {
     private static User user(Long id, String ubuntuUsername) {
         User u = User.builder().email(ubuntuUsername + "@dgu.ac.kr").name(ubuntuUsername).ubuntuUsername(ubuntuUsername).build();
         ReflectionTestUtils.setField(u, "userId", id);
+        u.assignUbuntuAccount(10000L + id, 10000L + id);
         return u;
     }
 
@@ -166,7 +167,7 @@ class GroupOperationServiceTest {
             assertThat(noGid.getErrorCode()).isEqualTo(GroupOperationService.ERROR_GID_MISSING);
 
             GroupOperation duplicate = processing(GroupOperation.create(user, "teamy", null));
-            when(groupRepository.existsByGroupName("teamy")).thenReturn(true);
+            when(groupRepository.existsByServerNameAndGroupName("FARM", "teamy")).thenReturn(true);
             service.complete(OPERATION_ID, gid(70001L));
             assertThat(duplicate.getStatus()).isEqualTo(GroupOperationStatus.FAILED);
             assertThat(duplicate.getErrorCode()).isEqualTo(GroupOperationService.ERROR_DUPLICATE_GROUP);
@@ -205,10 +206,10 @@ class GroupOperationServiceTest {
             when(originalRequest.getServerName()).thenReturn("FARM");
             when(originalRequest.getResourceGroup()).thenReturn(resourceGroup);
             changeRequest = ChangeRequest.builder().request(originalRequest).changeType(ChangeType.GROUP)
-                    .newValue("[70000]").reason("팀 합류").requestedBy(user).build();
+                    .newValue("[3]").reason("팀 합류").requestedBy(user).build();
             ReflectionTestUtils.setField(changeRequest, "changeRequestId", 9L);
             when(changeRequestRepository.findByIdForUpdate(9L)).thenReturn(Optional.of(changeRequest));
-            when(groupRepository.findAllByUbuntuGidIn(any())).thenReturn(List.of(teamx));
+            when(groupRepository.findAllByIdForUpdate(any())).thenReturn(List.of(teamx));
         }
 
         @Test
@@ -223,16 +224,63 @@ class GroupOperationServiceTest {
         }
 
         @Test
-        @DisplayName("LAB 신청의 그룹 추가는 FARM 작업으로 잘못 보내지 않고 즉시 거절한다")
-        void labRequestIsRejectedBeforeRegistration() {
+        @DisplayName("LAB 신청의 그룹 추가는 LAB 작업으로 등록한다")
+        void labRequestIsRegisteredOnLab() {
             when(originalRequest.getServerName()).thenReturn("LAB");
+            Group labTeam = new Group("LAB", "teamx", 70000L);
+            ReflectionTestUtils.setField(labTeam, "groupId", 3L);
+            when(groupRepository.findAllByIdForUpdate(any())).thenReturn(List.of(labTeam));
+
+            service.startAdd(changeRequest, originalRequest, admin, null);
+
+            verify(jobClient).registerGroupChange(eq("LAB"), eq(
+                    GroupChangeRegisterRequestDTO.add(OPERATION_ID, "alice", List.of("teamx"))));
+            assertThat(changeRequest.getStatus()).isEqualTo(Status.PROCESSING);
+        }
+
+        @Test
+        @DisplayName("승인 대기 LAB 그룹은 생성 작업에 신청자를 첫 멤버로 싣고 결과 GID를 확정한다")
+        void pendingLabGroupIsCreatedWithRequesterAsFirstMember() {
+            when(originalRequest.getServerName()).thenReturn("LAB");
+            Group pending = new Group("LAB", "new-lab-team", null);
+            ReflectionTestUtils.setField(pending, "groupId", 4L);
+            changeRequest = ChangeRequest.builder().request(originalRequest).changeType(ChangeType.GROUP)
+                    .newValue("[4]").reason("팀 생성").requestedBy(user).build();
+            ReflectionTestUtils.setField(changeRequest, "changeRequestId", 10L);
+            when(changeRequestRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(changeRequest));
+            when(groupRepository.findAllByIdForUpdate(any())).thenReturn(List.of(pending));
+
+            service.startAdd(changeRequest, originalRequest, admin, "승인합니다");
+
+            verify(jobClient).registerGroupChange("LAB", GroupChangeRegisterRequestDTO.create(
+                    OPERATION_ID, "alice", "new-lab-team", List.of("alice")));
+            GroupOperation operation = GroupOperation.add(changeRequest, user, "alice", admin);
+            processing(operation);
+            service.complete(OPERATION_ID, gid(71001L));
+
+            assertThat(pending.getUbuntuGid()).isEqualTo(71001L);
+            assertThat(user.getUserGroups()).extracting(ug -> ug.getGroup().getGroupName())
+                    .contains("new-lab-team");
+            assertThat(changeRequest.getStatus()).isEqualTo(Status.FULFILLED);
+        }
+
+        @Test
+        @DisplayName("같은 승인 대기 그룹을 다른 승인 작업이 생성 중이면 두 번 만들지 않는다")
+        void pendingGroupAlreadyBeingCreatedIsRejected() {
+            Group pending = new Group("FARM", "new-team", null);
+            ReflectionTestUtils.setField(pending, "groupId", 4L);
+            changeRequest = ChangeRequest.builder().request(originalRequest).changeType(ChangeType.GROUP)
+                    .newValue("[4]").reason("팀 생성").requestedBy(user).build();
+            when(groupRepository.findAllByIdForUpdate(any())).thenReturn(List.of(pending));
+            when(operationRepository.existsByKindAndGroup_GroupIdAndStatus(
+                    GroupOperationKind.ADD, 4L, GroupOperationStatus.PROCESSING)).thenReturn(true);
 
             assertThatThrownBy(() -> service.startAdd(changeRequest, originalRequest, admin, null))
                     .isInstanceOf(BusinessException.class)
-                    .extracting("errorCode").isEqualTo(ErrorCode.INVALID_REQUEST_STATUS);
+                    .extracting("errorCode").isEqualTo(ErrorCode.PENDING_GROUP_IN_PROGRESS);
 
-            verifyNoInteractions(jobClient, groupMembershipPolicy);
             verify(operationRepository, never()).save(any());
+            verifyNoInteractions(jobClient);
             assertThat(changeRequest.getStatus()).isEqualTo(Status.PENDING);
         }
 
@@ -252,7 +300,7 @@ class GroupOperationServiceTest {
         @Test
         @DisplayName("없는 그룹이 섞여 있으면 등록하지 않는다")
         void unknownGroupIsNotRegistered() {
-            when(groupRepository.findAllByUbuntuGidIn(any())).thenReturn(List.of());
+            when(groupRepository.findAllByIdForUpdate(any())).thenReturn(List.of());
 
             assertThatThrownBy(() -> service.startAdd(changeRequest, originalRequest, admin, null))
                     .isInstanceOf(BusinessException.class)
@@ -284,8 +332,7 @@ class GroupOperationServiceTest {
         @DisplayName("작업이 도는 사이 계정이 바뀌었으면 그룹을 기록하지 않고 변경 요청을 승인 대기로 되돌린다")
         void accountChangedDuringTheJobIsNotRecorded() {
             changeRequest.startProcessing(admin, "승인합니다");
-            GroupOperation operation = processing(GroupOperation.add(changeRequest, user, "alice", admin));
-            ReflectionTestUtils.setField(user, "ubuntuUsername", null);
+            GroupOperation operation = processing(GroupOperation.add(changeRequest, user, "old-alice", admin));
 
             service.complete(OPERATION_ID, gid(null));
 
@@ -336,13 +383,16 @@ class GroupOperationServiceTest {
         @Test
         @DisplayName("리눅스 계정명이 없으면 작업 없이 DB 만 정리한다")
         void noUbuntuUsernameSkipsTheJob() {
-            ReflectionTestUtils.setField(user, "ubuntuUsername", null);
+            User noAccount = User.builder().email("alice@dgu.ac.kr").name("alice").ubuntuUsername("alice").build();
+            ReflectionTestUtils.setField(noAccount, "userId", USER_ID);
+            noAccount.addGroupIfAbsent(teamx);
+            when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(noAccount));
 
             GroupOperationResponseDTO response = service.requestRemove(USER_ID, 3L, ADMIN_ID);
 
             assertThat(response.status()).isEqualTo("APPLIED");
             assertThat(response.operationId()).isNull();
-            assertThat(user.getUserGroups()).isEmpty();
+            assertThat(noAccount.getUserGroups()).isEmpty();
             verifyNoInteractions(jobClient);
         }
 
@@ -405,7 +455,8 @@ class GroupOperationServiceTest {
     @DisplayName("진행 상태는 요청한 사람·대상 계정의 주인·관리자만 본다. 끝난 생성은 만들어진 그룹을 함께 준다")
     void statusIsVisibleOnlyToThoseInvolved() {
         GroupOperation operation = processing(GroupOperation.create(user, "teamy", null));
-        when(groupRepository.findByGroupName("teamy")).thenReturn(Optional.of(group(4L, "teamy", 70001L)));
+        when(groupRepository.findByServerNameAndGroupName("FARM", "teamy"))
+                .thenReturn(Optional.of(group(4L, "teamy", 70001L)));
 
         assertThat(service.get(OPERATION_ID, USER_ID, false).group()).isNull();
         assertThatThrownBy(() -> service.get(OPERATION_ID, 99L, false))

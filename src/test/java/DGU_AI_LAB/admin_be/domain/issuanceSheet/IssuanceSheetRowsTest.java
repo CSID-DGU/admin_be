@@ -55,6 +55,7 @@ class IssuanceSheetRowsTest {
         for (String groupName : groupNames) {
             Group group = mock(Group.class);
             when(group.getGroupName()).thenReturn(groupName);
+            when(group.getServerName()).thenReturn(serverName);
             UserGroup userGroup = mock(UserGroup.class);
             when(userGroup.getGroup()).thenReturn(group);
             userGroups.add(userGroup);

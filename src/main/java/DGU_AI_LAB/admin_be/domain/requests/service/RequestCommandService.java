@@ -158,10 +158,6 @@ public class RequestCommandService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST_STATUS);
         }
 
-        if (dto.changeType() == ChangeType.GROUP) {
-            requireFarmForGroupFeature(originalRequest.getServerName());
-        }
-
         // 같은 종류는 한 번에 하나만 대기시킨다 — 무제한으로 쌓이면 관리자가 무엇을 승인해야 할지 알 수 없다.
         if (changeRequestRepository.existsByRequest_RequestIdAndChangeTypeAndStatus(
                 requestId, dto.changeType(), Status.PENDING)) {
@@ -171,16 +167,27 @@ public class RequestCommandService {
         User requestedBy = originalRequest.getUser();
 
         // DTO 팩토리 메서드를 사용하여 검증된 ChangeRequest 생성 및 저장
+        var currentPorts = portRequestService.getPortRequestsByRequestId(requestId);
         ChangeRequest changeRequest = SingleChangeRequestDTO.createValidatedChangeRequest(
-                dto, originalRequest, requestedBy, portRequestService.getPortRequestsByRequestId(requestId), objectMapper);
+                dto, originalRequest, requestedBy, currentPorts, objectMapper);
         if (dto.changeType() == ChangeType.GROUP) {
-            // 값 형식은 위 검증이 끝냈다. 승인되면 이 그룹들에 속하게 되므로 한도를 먼저 확인한다.
-            Set<Long> gids = parseGids(dto.newValue());
-            List<Group> groups = groupRepository.findAllByUbuntuGidIn(gids);
-            if (groups.size() != gids.size()) { // 없는 gid를 버리면 한도가 적게 계산돼 접수만 통과한다
-                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
-            }
+            // 이전 프론트엔드는 Ubuntu GID를 보냈고, 새 프론트엔드는 DB group_id를 보낸다. 백엔드를 먼저
+            // 배포해도 기존 화면의 변경 신청이 깨지지 않게 둘 다 받되, DB에는 항상 group_id로 정규화해 저장한다.
+            Set<Long> submitted = parseGroupIds(dto.newValue());
+            List<Group> groups = resolveChangeGroups(submitted, originalRequest.getServerName());
+            requireSupportedPendingSelection(requestedBy, groups);
             groupMembershipPolicy.requireRoomFor(requestedBy, groups);
+
+            try {
+                Set<Long> canonicalIds = groups.stream().map(Group::getGroupId)
+                        .collect(java.util.stream.Collectors.toSet());
+                SingleChangeRequestDTO canonical = new SingleChangeRequestDTO(dto.requestId(), dto.changeType(),
+                        objectMapper.writeValueAsString(canonicalIds), dto.reason());
+                changeRequest = SingleChangeRequestDTO.createValidatedChangeRequest(
+                        canonical, originalRequest, requestedBy, currentPorts, objectMapper);
+            } catch (JsonProcessingException e) {
+                throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+            }
         }
         changeRequestRepository.save(changeRequest);
 
@@ -188,11 +195,53 @@ public class RequestCommandService {
         return ChangeRequestResponseDTO.fromEntity(changeRequest);
     }
 
-    private Set<Long> parseGids(String newValue) {
+    private Set<Long> parseGroupIds(String newValue) {
         try {
             return objectMapper.readValue(newValue, objectMapper.getTypeFactory().constructCollectionType(Set.class, Long.class));
         } catch (JsonProcessingException e) {
             throw new BusinessException("새로운 값의 형식이 올바르지 않습니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
+    /**
+     * 새 화면의 DB ID를 우선 해석하고, 전부 ID로 해석되지 않을 때만 구 화면의 Ubuntu GID로 해석한다.
+     * 일부만 ID인 잘못된 혼합 입력을 조용히 받아들이지 않으며, 어느 방식이든 대상 클러스터의 행을 잠근 뒤 반환한다.
+     */
+    private List<Group> resolveChangeGroups(Set<Long> submitted, String serverName) {
+        List<Group> byId = groupRepository.findAllByIdForUpdate(submitted);
+        if (byId.size() == submitted.size()) {
+            requireGroupsOnServer(byId, serverName);
+            return byId;
+        }
+
+        List<Group> legacyByGid = groupRepository.findAllByServerNameAndUbuntuGidIn(serverName, submitted);
+        if (legacyByGid.size() != submitted.size()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        Set<Long> canonicalIds = legacyByGid.stream().map(Group::getGroupId)
+                .collect(java.util.stream.Collectors.toSet());
+        List<Group> locked = groupRepository.findAllByIdForUpdate(canonicalIds);
+        if (locked.size() != canonicalIds.size()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        requireGroupsOnServer(locked, serverName);
+        return locked;
+    }
+
+    /** 새 그룹 생성과 기존 그룹 추가는 서로 다른 config-server 작업이다. 한 요청에서 둘을 섞지 않는다. */
+    private void requireSupportedPendingSelection(User user, List<Group> requested) {
+        Set<Long> current = user.getUserGroups().stream()
+                .map(userGroup -> userGroup.getGroup().getGroupId())
+                .collect(java.util.stream.Collectors.toSet());
+        List<Group> additions = requested.stream()
+                .filter(group -> !current.contains(group.getGroupId()))
+                .toList();
+        if (additions.isEmpty()) {
+            throw new BusinessException("새로 추가할 공유 그룹이 없습니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+        long pending = additions.stream().filter(Group::isPending).count();
+        if (pending > 1 || (pending == 1 && additions.size() > 1)) {
+            throw new BusinessException("새 공유 그룹은 다른 그룹과 나누어 하나씩 요청해 주세요.", ErrorCode.INVALID_INPUT_VALUE);
         }
     }
 
@@ -211,7 +260,7 @@ public class RequestCommandService {
      * 거절·취소되면 그룹이 지워지므로(PendingGroupService), 지우는 쪽과 엇갈리지 않게 그룹 행을 잠그고 읽는다.
      * ubuntuGids(예전 방식)는 gid 가 있는 그룹만 가리키고, 그런 그룹은 지워지지 않는다.
      */
-    private List<Group> findChosenGroups(SaveRequestRequestDTO dto) {
+    private List<Group> findChosenGroups(SaveRequestRequestDTO dto, String serverName) {
         boolean byId = dto.groupIds() != null && !dto.groupIds().isEmpty();
         boolean byGid = dto.ubuntuGids() != null && !dto.ubuntuGids().isEmpty();
         if (byId && byGid) {
@@ -223,7 +272,7 @@ public class RequestCommandService {
             groups = groupRepository.findAllByIdForUpdate(dto.groupIds());
             expected = dto.groupIds().size();
         } else if (byGid) {
-            groups = groupRepository.findAllByUbuntuGidIn(dto.ubuntuGids());
+            groups = groupRepository.findAllByServerNameAndUbuntuGidIn(serverName, dto.ubuntuGids());
             expected = dto.ubuntuGids().size();
         } else {
             return List.of();
@@ -231,20 +280,14 @@ public class RequestCommandService {
         if (groups.size() != expected) {
             throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
         }
+        requireGroupsOnServer(groups, serverName);
         return groups;
     }
 
-    /** 공용 그룹 카탈로그와 그룹 작업은 FARM 계정에만 존재한다. */
-    private static void requireFarmForGroupFeature(String serverName) {
-        if (serverName == null || !User.PRIMARY_SERVER.equalsIgnoreCase(serverName)) {
-            throw new BusinessException("공용 그룹은 FARM 신청에서만 사용할 수 있습니다.",
-                    ErrorCode.INVALID_INPUT_VALUE);
+    private static void requireGroupsOnServer(List<Group> groups, String serverName) {
+        if (serverName == null || groups.stream().anyMatch(group -> !serverName.equalsIgnoreCase(group.getServerName()))) {
+            throw new BusinessException("대상 서버와 공유 그룹의 클러스터가 일치하지 않습니다.", ErrorCode.INVALID_INPUT_VALUE);
         }
-    }
-
-    private static boolean hasChosenGroups(SaveRequestRequestDTO dto) {
-        return (dto.groupIds() != null && !dto.groupIds().isEmpty())
-                || (dto.ubuntuGids() != null && !dto.ubuntuGids().isEmpty());
     }
 
     /** 신청 생성 */
@@ -267,10 +310,6 @@ public class RequestCommandService {
 
         ResourceGroup rg = resourceGroupRepository.findById(dto.resourceGroupId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-
-        if (hasChosenGroups(dto)) {
-            requireFarmForGroupFeature(rg.getServerName());
-        }
 
         // 유저네임은 신청마다 고르는 값이 아니라 가입 시 정해진 웹 계정의 고정값이다.
         String ubuntuUsername = user.getUbuntuUsername();
@@ -304,7 +343,7 @@ public class RequestCommandService {
             throw new BusinessException(ErrorCode.UBUNTU_PASSWORD_REQUIRED);
         }
 
-        List<Group> groups = findChosenGroups(dto);
+        List<Group> groups = findChosenGroups(dto, rg.getServerName());
         // 신청이 승인되면 고른 그룹에 속하게 된다 — 지금 속한 그룹과 합쳐 한도를 넘으면 받지 않는다.
         groupMembershipPolicy.requireRoomFor(user, groups);
 
