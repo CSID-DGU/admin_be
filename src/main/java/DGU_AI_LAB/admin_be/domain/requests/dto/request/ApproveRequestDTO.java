@@ -25,13 +25,8 @@ public record ApproveRequestDTO(
         String adminComment,
 
         // 지도교수 승인을 확인하고 승인한 관리자. 비어 있으면 지도교수 승인 확인을 기록하지 않는다(테스트 Pod 자동 승인).
-        Long professorApprovedByAdminId,
-        ApprovalRequestDTO.ExistingHome existingHome
+        Long professorApprovedByAdminId
 ) {
-    public ApproveRequestDTO(Long requestId, Long imageId, Integer resourceGroupId, String adminComment, Long professorApprovedByAdminId) {
-        this(requestId, imageId, resourceGroupId, adminComment, professorApprovedByAdminId, null);
-    }
-
     public ApproveRequestDTO(Long requestId, Long imageId, Integer resourceGroupId, String adminComment) {
         this(requestId, imageId, resourceGroupId, adminComment, null);
     }

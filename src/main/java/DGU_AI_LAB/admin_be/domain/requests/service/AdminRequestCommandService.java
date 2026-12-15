@@ -12,7 +12,6 @@ import DGU_AI_LAB.admin_be.domain.groups.service.PendingGroupService;
 import DGU_AI_LAB.admin_be.domain.pod.entity.PodExternalPort;
 import DGU_AI_LAB.admin_be.domain.pod.repository.PodExternalPortRepository;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApproveRequestDTO;
-import DGU_AI_LAB.admin_be.domain.requests.dto.request.ApprovalRequestDTO.ExistingHome;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.ProvisionRegisterRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.RejectRequestDTO;
 import DGU_AI_LAB.admin_be.domain.requests.dto.request.UserCreationRequestDTO;
@@ -167,13 +166,6 @@ public class AdminRequestCommandService {
             }
             // 그룹은 신청·사용자 행 다음에 잠근다(교착 방지 순서). 승인 대기 그룹(gid 없음)은 이름만 보내고,
             // config-server 가 이 작업에서 gid 를 발급해 만든다. 결과의 gid 는 completeApprovalJob 이 채운다.
-            if (dto.existingHome() != null) {
-                // 자동 테스트 신청 재시도는 신뢰한 입력을 별도로 보관하지 않는다.
-                if (req.isTest()) {
-                    throw new BusinessException("기존 홈 연결은 일반 신청의 관리자 승인에서만 사용할 수 있습니다.", ErrorCode.INVALID_INPUT_VALUE);
-                }
-                requireMatchingExistingIdentity(owner, req.getServerName(), dto.existingHome());
-            }
             List<UserCreationRequestDTO.SupplementaryGroup> supplementaryGroups = pendingGroupService.lockForApproval(req)
                     .stream()
                     .map(g -> new UserCreationRequestDTO.SupplementaryGroup(g.getGroupName(), g.getUbuntuGid()))
@@ -186,7 +178,7 @@ public class AdminRequestCommandService {
                     req.getUbuntuUsername(),
                     false,
                     supplementaryGroups,
-                    dto.existingHome() == null ? previousUbuntuUid(owner, req.getServerName()) : dto.existingHome().expectedUid()
+                    previousUbuntuUid(owner, req.getServerName())
             );
             // 응답은 트랜잭션 안에서 만든다. 밖에서 만들면 DTO가 새로 읽는 lazy 연관(예: user.userGroups)마다
             // 초기화 목록을 따로 맞춰야 하고, 빠뜨리면 승인은 진행됐는데 관리자는 500을 받는다.
@@ -226,10 +218,6 @@ public class AdminRequestCommandService {
                 reuseAccount = Boolean.TRUE.equals(tx.execute(status -> {
                     User owner = userRepository.findByIdForUpdate(userId)
                             .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-                    if (dto.existingHome() != null) {
-                        // 대기 중 앞선 승인 작업이 계정 번호를 확정했을 수 있다.
-                        requireMatchingExistingIdentity(owner, serverName, dto.existingHome());
-                    }
                     return owner.hasUbuntuAccount(serverName);
                 }));
             } catch (BusinessException e) {
@@ -244,9 +232,7 @@ public class AdminRequestCommandService {
                     prepared.creation().supplementaryGroups();
 
             ProvisionRegisterRequestDTO body;
-            if (dto.existingHome() != null) {
-                body = ProvisionRegisterRequestDTO.withExistingHome(prepared.creation(), dto.existingHome(), reuseAccount);
-            } else if (reuseAccount) {
+            if (reuseAccount) {
                 body = ProvisionRegisterRequestDTO.podOnly(requestId, username, requestGroupsToAdd);
             } else {
                 body = ProvisionRegisterRequestDTO.withAccount(prepared.creation());
@@ -286,14 +272,6 @@ public class AdminRequestCommandService {
         }
     }
 
-    private void requireMatchingExistingIdentity(User owner, String server, ExistingHome identity) {
-        Long uid = owner.ubuntuUidOn(server);
-        Long gid = owner.ubuntuGidOn(server);
-        if ((uid != null && !uid.equals(identity.expectedUid())) || (gid != null && !gid.equals(identity.expectedGid()))
-                || userRepository.isUbuntuUidAssignedToOther(ClusterId.canonical(server), identity.expectedUid(), owner.getUserId())) {
-            throw new BusinessException("확인한 기존 UID/GID가 이 서버의 Provi 계정 기록과 일치하지 않습니다.", ErrorCode.INVALID_INPUT_VALUE);
-        }
-    }
 
     private Long registerProvisionJob(ProvisionRegisterRequestDTO body, Long requestId, String username, String serverName) {
         try {
@@ -361,7 +339,7 @@ public class AdminRequestCommandService {
         Long gid = user.ubuntuGidOn(serverName);
         if (uid != null && gid != null && !uid.equals(gid)) {
             // 원장에는 번호만 남는다. UID로 기본 그룹을 추측하면 회수 전의 GID가 바뀐다.
-            throw new BusinessException("기존 UID와 GID가 다른 계정입니다. 기본 그룹을 확인해 existingHome으로 승인해 주세요.",
+            throw new BusinessException("기존 UID와 GID가 다른 계정이라 기본 그룹을 추측할 수 없습니다. 기존 홈 연결은 config-server에 직접 요청해 주세요.",
                     ErrorCode.INVALID_INPUT_VALUE);
         }
         return uid;

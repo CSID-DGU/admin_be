@@ -1,11 +1,6 @@
 package DGU_AI_LAB.admin_be.domain.requests.dto.request;
 
-import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -20,17 +15,6 @@ public record ApprovalRequestDTO(
         String adminComment,
         @NotNull(message = "지도교수 승인 확인은 필수로 입력해야 합니다.")
         @AssertTrue(message = "지도교수 승인을 확인한 뒤에만 승인할 수 있습니다.")
-        Boolean professorApprovalConfirmed,
-        @Schema(description = "관리자가 확인한 기존 홈과 Unix 계정. 기존 홈이 없거나 번호가 다르면 생성을 거부합니다.")
-        @Valid ExistingHome existingHome
+        Boolean professorApprovalConfirmed
 ) {
-    public ApprovalRequestDTO(Long imageId, Integer resourceGroupId, String adminComment, Boolean professorApprovalConfirmed) {
-        this(imageId, resourceGroupId, adminComment, professorApprovalConfirmed, null);
-    }
-
-    public record ExistingHome(
-            @NotNull @Positive Long expectedUid,
-            @NotNull @Positive Long expectedGid,
-            @NotBlank @Pattern(regexp = "[a-z_][a-z0-9_-]{0,31}") String primaryGroupName
-    ) {}
 }
