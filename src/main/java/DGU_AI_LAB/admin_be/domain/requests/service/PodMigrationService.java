@@ -69,6 +69,7 @@ public class PodMigrationService {
     private final AlarmService alarmService;
     private final UserGuideMailer userGuideMailer;
     private final ContainerRestartThrottle restartThrottle;
+    private final ContainerAutoRestartLedger autoRestartLedger;
 
     // 성공 결과를 받지 못해 반영을 멈춘 신청은 폴러가 매 바퀴 다시 부른다. 같은 알림이 반복되지 않게 한다.
     private final AlertDeduplicator alertDeduplicator;
@@ -364,6 +365,7 @@ public class PodMigrationService {
         if (!applied[0]) {
             return;
         }
+        autoRestartLedger.finish(requestId);
         if (made != null && made.isMigrated()) {
             log.info("Pod 마이그레이션 완료: requestId={}, from={}, to={}, newPod={}",
                     requestId, made.fromNode(), made.toNode(), made.podName());
@@ -407,6 +409,11 @@ public class PodMigrationService {
         revertToFulfilled(requestId);
         String errorCode = result == null ? null : result.errorCode();
         log.warn("[마이그레이션] 작업 실패: requestId={}, error={}", requestId, errorCode);
+        if (autoRestartLedger.finish(requestId)) {
+            // 자동 재시작은 사용자에게 "다시 만들고 있다"고 알린 뒤다. 컨테이너가 멈춘 채로 남았으니 사람이 봐야 한다.
+            alert(null, "notification.admin.container.auto-restart.job-failed", requestId, errorCode);
+            return;
+        }
         if (CONTAINER_LEFT_PAUSED.equals(errorCode)) {
             alarmService.recordLog("notification.admin.migration.left-paused", requestId);
             return;

@@ -70,13 +70,14 @@ class PodMigrationServiceTest {
     @Mock private ResourceGroup resourceGroup;
 
     private PodMigrationService service;
+    private final ContainerAutoRestartLedger autoRestartLedger = new ContainerAutoRestartLedger();
 
     @BeforeEach
     void setUp() {
         when(request.getJobId()).thenReturn(10L); // result()의 작업 번호와 같다
         when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
         service = new PodMigrationService(requestRepository, suspensionGuard, podExternalPortRepository, nodeRepository, containerImageRepository, jobClient, transactionManager, alarmService, userGuideMailer,
-                restartThrottle, new InMemoryAlertDeduplicator());
+                restartThrottle, autoRestartLedger, new InMemoryAlertDeduplicator());
         when(nodeRepository.findAllByResourceGroup(resourceGroup)).thenReturn(List.of(node("FARM2"), node("FARM7")));
         when(request.getUbuntuUsername()).thenReturn("testuser");
         when(request.getPodName()).thenReturn("ailab-testuser-old");
@@ -474,6 +475,21 @@ class PodMigrationServiceTest {
         verify(request).endMigration();
         assertThat(Alerts.recorded(alarmService)).filteredOn(alert -> alert.contains("migration.job-failed") && alert.contains("POD_NOT_FOUND")).hasSize(1);
         assertThat(Alerts.needsAction(alarmService)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("자동 재시작이 실패하면 처리 기록이 아니라 관리자 조치 알림으로 올리고, 한 번만 그렇게 다룬다")
+    void autoRestartFailureNeedsAction() {
+        when(request.getStatus()).thenReturn(Status.MIGRATING);
+        autoRestartLedger.tryReserve(1L);
+
+        service.failMigrationJob(1L, new JobResultResponseDTO("1", "migrate", 9L, "FAIL", "IMAGE_HELPER_TIMEOUT", null, null));
+
+        assertThat(Alerts.needsAction(alarmService))
+                .filteredOn(alert -> alert.contains("container.auto-restart.job-failed") && alert.contains("IMAGE_HELPER_TIMEOUT"))
+                .hasSize(1);
+        assertThat(Alerts.recorded(alarmService)).isEmpty();
+        assertThat(autoRestartLedger.finish(1L)).isFalse();
     }
 
     @Test

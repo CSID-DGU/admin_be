@@ -43,13 +43,14 @@ class ContainerStopWatcherTest {
     @Mock private PodStatusCache podStatusCache;
     @Mock private RequestRepository requestRepository;
     @Mock private AlarmService alarmService;
+    @Mock private ContainerAutoRestarter autoRestarter;
 
     private ContainerStopWatcher watcher;
 
     @BeforeEach
     void setUp() {
         watcher = new ContainerStopWatcher(podStatusCache, requestRepository,
-                new InMemoryAlertDeduplicator(), alarmService);
+                new InMemoryAlertDeduplicator(), alarmService, autoRestarter);
     }
 
     private static PodStatusSnapshot stopped(List<StoppedPodDTO> pods) {
@@ -85,7 +86,34 @@ class ContainerStopWatcherTest {
     }
 
     @Test
-    @DisplayName("같은 Pod는 계속 멈춰 있어도 한 번만 알린다")
+    @DisplayName("퇴출이면 원인(Pod 디스크 한도·노드 메모리·노드 디스크)을 사유에 적는다")
+    void labelsEvictionCause() {
+        fulfilled(7L, "ailab-a-1");
+        when(podStatusCache.refresh()).thenReturn(stopped(List.of(new StoppedPodDTO(
+                "ailab-a-1", "lab10", "Evicted", null, null, StoppedPodDTO.EvictionCause.POD_DISK_LIMIT))));
+
+        watcher.watchStoppedContainers();
+
+        verify(alarmService).alertNeedsAction(KEY, 7L, "a", "FARM",
+                "홈 밖 디스크 한도 초과로 밀려남(Evicted) — 홈 밖 데이터·설치한 내용 삭제됨, 초기화 재시작만 가능",
+                "-", "-", "lab10", "ailab-a-1");
+    }
+
+    @Test
+    @DisplayName("원인을 가르지 못한 퇴출은 예전 문구를 쓴다")
+    void labelsUnknownEviction() {
+        fulfilled(7L, "ailab-a-1");
+        when(podStatusCache.refresh()).thenReturn(stopped(List.of(new StoppedPodDTO(
+                "ailab-a-1", "lab10", "Evicted", null, null, StoppedPodDTO.EvictionCause.OTHER))));
+
+        watcher.watchStoppedContainers();
+
+        verify(alarmService).alertNeedsAction(KEY, 7L, "a", "FARM",
+                "노드에서 밀려남(Evicted)", "-", "-", "lab10", "ailab-a-1");
+    }
+
+    @Test
+    @DisplayName("같은 Pod는 계속 멈춰 있어도 한 번만 알리고 자동 재시작도 한 번만 맡긴다")
     void alertsOncePerPod() {
         fulfilled(7L, "ailab-a-1");
         when(podStatusCache.refresh()).thenReturn(stopped(List.of(OOM)));
@@ -94,6 +122,7 @@ class ContainerStopWatcherTest {
         watcher.watchStoppedContainers();
 
         verify(alarmService, times(1)).alertNeedsAction(any(), any(Object[].class));
+        verify(autoRestarter, times(1)).handle(any(), any());
     }
 
     @Test
