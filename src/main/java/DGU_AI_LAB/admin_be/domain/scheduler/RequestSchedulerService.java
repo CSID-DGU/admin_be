@@ -43,6 +43,12 @@ public class RequestSchedulerService {
     @Value("${scheduler.stale-threshold-minutes:20}")
     private long staleInFlightThresholdMinutes = 20;
 
+    // MIGRATING은 따로 길게 본다. 재시작은 컨테이너 변경분을 굽는 데 config-server가 30분까지 기다리고
+    // (IMAGE_HELPER_TIMEOUT_SEC) 그 뒤 새 Pod를 띄우므로, 20분으로 보면 정상으로 도는 재시작을 멈췄다고 알린다.
+    // 웹 화면의 재시작 대기(admin_fe migrationResult.js)는 35분이다.
+    @Value("${scheduler.migrating-stale-threshold-minutes:40}")
+    private long migratingStaleThresholdMinutes = 40;
+
     @Scheduled(cron = "${scheduler.expiry-cron:0 00 08 * * ?}", zone = "Asia/Seoul")
     public void runScheduler() {
         log.info("🗓️ [스케줄러 시작] 만료 계정 관리 작업");
@@ -71,7 +77,9 @@ public class RequestSchedulerService {
                 .minusMinutes(staleInFlightThresholdMinutes);
 
         reconcileEach(Status.PROCESSING, staleBefore, this::reconcileStaleProcessing);
-        reconcileEach(Status.MIGRATING, staleBefore, this::alertStaleMigrating);
+        LocalDateTime migratingStaleBefore = LocalDateTime.now(ZoneId.of("Asia/Seoul"))
+                .minusMinutes(migratingStaleThresholdMinutes);
+        reconcileEach(Status.MIGRATING, migratingStaleBefore, this::alertStaleMigrating);
         reconcileEach(Status.EXPIRING, staleBefore, this::reconcileStaleExpiring);
     }
 
@@ -144,9 +152,9 @@ public class RequestSchedulerService {
     private void alertStaleMigrating(Request request) {
         log.error("🔧 [재조정] {}분 넘게 MIGRATING 상태로 방치된 요청 발견 — 실제 인프라 상태와 충돌할 수 있어 " +
                         "자동 복구하지 않고 알림만 발송: requestId={}",
-                staleInFlightThresholdMinutes, request.getRequestId());
+                migratingStaleThresholdMinutes, request.getRequestId());
         alarmService.alertNeedsAction("notification.admin.request.stale-migrating",
-                request.getRequestId(), request.getUbuntuUsername(), staleInFlightThresholdMinutes);
+                request.getRequestId(), request.getUbuntuUsername(), migratingStaleThresholdMinutes);
     }
 
     public void processExpiredRequests(LocalDateTime now) {
