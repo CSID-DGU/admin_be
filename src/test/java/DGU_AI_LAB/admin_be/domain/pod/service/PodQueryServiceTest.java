@@ -169,7 +169,7 @@ class PodQueryServiceTest {
                     pod("evicted", "Failed", "Evicted", null)).build());
 
             assertThat(podQueryService.listUserPods("FARM").stopped()).containsExactly(
-                    new StoppedPodDTO("evicted", "farm9", "Evicted", null, null));
+                    new StoppedPodDTO("evicted", "farm9", "Evicted", null, null, StoppedPodDTO.EvictionCause.OTHER));
         }
 
         @Test

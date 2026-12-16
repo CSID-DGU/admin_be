@@ -2,6 +2,7 @@ package DGU_AI_LAB.admin_be.domain.scheduler;
 
 import DGU_AI_LAB.admin_be.domain.alarm.service.AlarmService;
 import DGU_AI_LAB.admin_be.domain.pod.dto.response.StoppedPodDTO;
+import DGU_AI_LAB.admin_be.domain.pod.dto.response.StoppedPodDTO.EvictionCause;
 import DGU_AI_LAB.admin_be.domain.pod.service.PodStatusCache;
 import DGU_AI_LAB.admin_be.domain.pod.service.PodStatusSnapshot.ClusterStoppedPod;
 import DGU_AI_LAB.admin_be.domain.pod.service.PodStatusSnapshot.PodKey;
@@ -23,8 +24,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 승인 완료된 신청의 컨테이너가 멈추면(메모리 초과 등) 관리자에게 알린다. 사용자 Pod는 스스로 다시 뜨지 않아,
- * 알리지 않으면 관리자 화면을 직접 열기 전까지 아무도 모른다.
+ * 승인 완료된 신청의 컨테이너가 멈추면(메모리 초과 등) 관리자에게 알리고, 원인에 따라 같은 노드에서 자동으로 다시
+ * 만든다({@link ContainerAutoRestarter}). 사용자 Pod는 스스로 다시 뜨지 않아, 알리지 않으면 관리자 화면을 직접 열기
+ * 전까지 아무도 모른다.
  *
  * <p>Pod 목록은 매 바퀴 한 번 읽어 {@link PodStatusCache}에 넣는다 — 관리자 화면의 컨테이너 상태와 "마지막 확인"
  * 시각이 이 값이다.
@@ -42,11 +44,17 @@ public class ContainerStopWatcher {
     private static final Map<String, String> REASON_LABELS = Map.of(
             "OOMKilled", "메모리 초과(OOMKilled)",
             "Evicted", "노드에서 밀려남(Evicted)");
+    // 퇴출이면 원인에 따라 다르게 적는다. 어느 쪽이든 컨테이너가 지워져 "설치한 내용 유지" 재시작은 되지 않는다.
+    private static final Map<EvictionCause, String> EVICTION_LABELS = Map.of(
+            EvictionCause.POD_DISK_LIMIT, "홈 밖 디스크 한도 초과로 밀려남(Evicted) — 홈 밖 데이터·설치한 내용 삭제됨, 초기화 재시작만 가능",
+            EvictionCause.NODE_MEMORY, "노드 메모리 부족으로 밀려남(Evicted) — 설치한 내용 삭제됨, 초기화 재시작만 가능",
+            EvictionCause.NODE_DISK, "노드 디스크 부족으로 밀려남(Evicted) — 설치한 내용 삭제됨, 초기화 재시작만 가능");
 
     private final PodStatusCache podStatusCache;
     private final RequestRepository requestRepository;
     private final AlertDeduplicator alertDeduplicator;
     private final AlarmService alarmService;
+    private final ContainerAutoRestarter autoRestarter;
 
     @Scheduled(fixedDelayString = "${containers.stop-watch.poll-ms:300000}")
     public void watchStoppedContainers() {
@@ -85,10 +93,17 @@ public class ContainerStopWatcher {
         alarmService.alertNeedsAction("notification.admin.container.stopped",
                 request.getRequestId(), request.getUbuntuUsername(),
                 request.getServerName(),
-                REASON_LABELS.getOrDefault(pod.reason(), pod.reason()),
+                reasonLabel(pod),
                 pod.exitCode() != null ? pod.exitCode().toString() : "-",
                 formatTime(pod.finishedAt()),
                 pod.nodeName() != null ? pod.nodeName() : "-", pod.name());
+        // 알림과 같은 한 번만 — 같은 Pod를 거듭 다시 만들려 하지 않는다.
+        autoRestarter.handle(request, pod);
+    }
+
+    private static String reasonLabel(StoppedPodDTO pod) {
+        String byCause = pod.evictionCause() != null ? EVICTION_LABELS.get(pod.evictionCause()) : null;
+        return byCause != null ? byCause : REASON_LABELS.getOrDefault(pod.reason(), pod.reason());
     }
 
     private static String formatTime(String finishedAt) {
