@@ -231,12 +231,17 @@ public class RequestSchedulerServiceTest {
         staleProcessing.markAsProcessing();
         requestRepository.saveAndFlush(staleProcessing);
 
-        // (2) 10분 넘게 방치된 MIGRATING — 인프라 충돌 위험 때문에 자동 복구 없이 알림만
+        // (2) 40분 넘게 방치된 MIGRATING — 인프라 충돌 위험 때문에 자동 복구 없이 알림만
         Request staleMigrating = createTestRequest(MOCK_NOW.plusDays(30), Status.FULFILLED, testUser, testRg, testImage);
         staleMigrating.beginMigration();
         requestRepository.saveAndFlush(staleMigrating);
 
-        // (3) 방금 PROCESSING이 된 요청(임계치 이내) — 정상 처리 중이므로 건드리면 안 된다
+        // (3) 30분째 MIGRATING — 재시작은 변경분 굽기에 30분까지 걸리므로 MIGRATING 임계(40분) 안이다. 알리지 않는다.
+        Request slowMigrating = createTestRequest(MOCK_NOW.plusDays(30), Status.FULFILLED, testUser, testRg, testImage);
+        slowMigrating.beginMigration();
+        requestRepository.saveAndFlush(slowMigrating);
+
+        // (4) 방금 PROCESSING이 된 요청(임계치 이내) — 정상 처리 중이므로 건드리면 안 된다
         Request freshProcessing = createTestRequest(MOCK_NOW.plusDays(30), Status.PENDING, testUser, testRg, testImage);
         freshProcessing.markAsProcessing();
         requestRepository.saveAndFlush(freshProcessing);
@@ -247,7 +252,11 @@ public class RequestSchedulerServiceTest {
         new TransactionTemplate(transactionManager).execute(status -> {
             em.createQuery("UPDATE Request r SET r.updatedAt = :ts WHERE r.requestId IN :ids")
                     .setParameter("ts", MOCK_NOW.minusMinutes(30))
-                    .setParameter("ids", List.of(staleProcessing.getRequestId(), staleMigrating.getRequestId()))
+                    .setParameter("ids", List.of(staleProcessing.getRequestId(), slowMigrating.getRequestId()))
+                    .executeUpdate();
+            em.createQuery("UPDATE Request r SET r.updatedAt = :ts WHERE r.requestId = :id")
+                    .setParameter("ts", MOCK_NOW.minusMinutes(50))
+                    .setParameter("id", staleMigrating.getRequestId())
                     .executeUpdate();
             return null;
         });
@@ -268,12 +277,14 @@ public class RequestSchedulerServiceTest {
                 .isEqualTo(Status.PENDING);
         assertThat(requestRepository.findById(staleMigrating.getRequestId()).orElseThrow().getStatus())
                 .isEqualTo(Status.MIGRATING);
+        assertThat(requestRepository.findById(slowMigrating.getRequestId()).orElseThrow().getStatus())
+                .isEqualTo(Status.MIGRATING);
         assertThat(requestRepository.findById(freshProcessing.getRequestId()).orElseThrow().getStatus())
                 .isEqualTo(Status.PROCESSING);
 
         assertThat(Alerts.needsAction(alarmService)).containsExactlyInAnyOrder(
                 "notification.admin.request.stale-processing " + staleProcessing.getRequestId() + " testuser 20",
-                "notification.admin.request.stale-migrating " + staleMigrating.getRequestId() + " testuser 20");
+                "notification.admin.request.stale-migrating " + staleMigrating.getRequestId() + " testuser 40");
     }
 
     // [헬퍼] 만료 예고 알림 검증 로직 분리

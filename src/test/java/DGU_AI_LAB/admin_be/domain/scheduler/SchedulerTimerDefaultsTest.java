@@ -59,4 +59,16 @@ class SchedulerTimerDefaultsTest {
 
         assertThat(field.getLong(service)).isEqualTo(20L);
     }
+
+    @Test
+    @DisplayName("MIGRATING 정체 임계는 따로 40분이다 — 변경분 굽기(30분)와 화면 대기(35분)보다 길다")
+    void migratingStaleThreshold_defaultsToFortyMinutes() throws Exception {
+        Field field = RequestSchedulerService.class.getDeclaredField("migratingStaleThresholdMinutes");
+        assertThat(field.getAnnotation(Value.class).value())
+                .isEqualTo("${scheduler.migrating-stale-threshold-minutes:40}");
+
+        RequestSchedulerService service = new RequestSchedulerService(null, null, null, null, null, null);
+        field.setAccessible(true);
+        assertThat(field.getLong(service)).isEqualTo(40L);
+    }
 }
