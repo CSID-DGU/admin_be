@@ -55,6 +55,8 @@ import static org.mockito.Mockito.*;
 class PodMigrationServiceTest {
 
     @Mock private RequestRepository requestRepository;
+    @Mock private DGU_AI_LAB.admin_be.domain.users.repository.UserRepository userRepository;
+    @Mock private DGU_AI_LAB.admin_be.domain.users.service.PasswordResetService passwordResetService;
     @Mock private PodExternalPortRepository podExternalPortRepository;
     @Mock private NodeRepository nodeRepository;
     @Mock private ContainerImageRepository containerImageRepository;
@@ -74,9 +76,10 @@ class PodMigrationServiceTest {
 
     @BeforeEach
     void setUp() {
+        when(userRepository.findByIdForUpdate(any())).thenReturn(Optional.of(user));
         when(request.getJobId()).thenReturn(10L); // result()의 작업 번호와 같다
         when(transactionManager.getTransaction(any())).thenReturn(transactionStatus);
-        service = new PodMigrationService(requestRepository, suspensionGuard, podExternalPortRepository, nodeRepository, containerImageRepository, jobClient, transactionManager, alarmService, userGuideMailer,
+        service = new PodMigrationService(requestRepository, userRepository, passwordResetService, suspensionGuard, podExternalPortRepository, nodeRepository, containerImageRepository, jobClient, transactionManager, alarmService, userGuideMailer,
                 restartThrottle, autoRestartLedger, new InMemoryAlertDeduplicator());
         when(nodeRepository.findAllByResourceGroup(resourceGroup)).thenReturn(List.of(node("FARM2"), node("FARM7")));
         when(request.getUbuntuUsername()).thenReturn("testuser");
@@ -87,6 +90,17 @@ class PodMigrationServiceTest {
         when(request.getUser()).thenReturn(user);
         when(request.getResourceGroup()).thenReturn(resourceGroup);
         when(resourceGroup.getServerName()).thenReturn("FARM");
+    }
+
+
+    @Test
+    void restartDoesNotOverlapClusterPasswordApplication() {
+        doThrow(new BusinessException(ErrorCode.PASSWORD_RESET_IN_PROGRESS))
+                .when(passwordResetService).requireSettledForAccountMutation(any());
+        assertThatThrownBy(() -> service.startRestart(1L, new RestartPodRequestDTO(false, null)))
+                .isInstanceOf(BusinessException.class);
+        verify(request, never()).beginMigration();
+        verify(jobClient, never()).registerMigrate(any(), any());
     }
 
     private Node node(String nodeId) {

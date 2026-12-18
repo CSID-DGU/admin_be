@@ -23,6 +23,11 @@ public interface HomeCleanupRepository extends JpaRepository<HomeCleanup, Long> 
 
     boolean existsByUser_UserIdAndStatus(Long userId, HomeCleanupStatus status);
 
+    boolean existsByUser_UserIdAndServerNameAndStatus(Long userId, String serverName, HomeCleanupStatus status);
+
+    boolean existsByUser_UserIdAndServerNameAndStatusInAndLastContainerEndedAtGreaterThanEqual(
+            Long userId, String serverName, Collection<HomeCleanupStatus> statuses, LocalDateTime lastContainerEndedAt);
+
     /** 그 종료 시각(또는 그 뒤)을 근거로 이미 진행 중이거나 끝난 시도가 있는가. */
     boolean existsByUser_UserIdAndStatusInAndLastContainerEndedAtGreaterThanEqual(
             Long userId, Collection<HomeCleanupStatus> statuses, LocalDateTime lastContainerEndedAt);

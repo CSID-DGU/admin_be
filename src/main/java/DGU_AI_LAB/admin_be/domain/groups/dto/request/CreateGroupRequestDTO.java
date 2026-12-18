@@ -18,6 +18,7 @@ public record CreateGroupRequestDTO(
         String groupName,
 
         @Schema(description = "그룹을 만들 클러스터", example = "LAB", allowableValues = {"FARM", "LAB"})
+        @NotBlank(message = "클러스터는 필수입니다.")
         @Pattern(regexp = "(?i)^(FARM|LAB)$", message = "클러스터는 FARM 또는 LAB이어야 합니다.")
         String serverName
 ) {

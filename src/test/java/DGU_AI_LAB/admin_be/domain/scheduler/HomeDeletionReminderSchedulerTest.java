@@ -67,6 +67,7 @@ class HomeDeletionReminderSchedulerTest {
         when(user.getName()).thenReturn(name);
         when(user.getEmail()).thenReturn(email);
         when(user.getUbuntuUsername()).thenReturn(username);
+        when(user.ubuntuUsernameOn("FARM")).thenReturn(username);
         when(user.lastContainerEndedAt(User.PRIMARY_SERVER)).thenReturn(Optional.of(endedOn.atStartOfDay()));
         return user;
     }
@@ -97,7 +98,7 @@ class HomeDeletionReminderSchedulerTest {
                 "홍길동", "hong", "7", "2026-11-17");
         verify(alarmService).notifyUser(eq("홍길동"), eq("hong@dgu.ac.kr"),
                 eq("notification.user.home-delete-reminder.subject"),
-                eq("notification.user.home-delete-reminder.body"));
+                eq("[FARM] notification.user.home-delete-reminder.body"));
     }
 
     @Test

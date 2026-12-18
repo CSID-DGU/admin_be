@@ -146,6 +146,26 @@ class ConfigServerJobClientTest {
         assertThat(body.toString()).doesNotContain("$6$salt$hash");
     }
 
+    @ParameterizedTest
+    @CsvSource({"FARM", "LAB"})
+    void guardedPasswordNeverFallsBackToLegacyRoute(String cluster) {
+        when(clients.configWebClient(cluster)).thenReturn(configWebClient);
+        var body = new PasswordChangeRegisterRequestDTO(13L, "test-user", "$6$new$hash", "$6$old$hash");
+        when(responseSpec.bodyToMono(Map.class)).thenReturn(Mono.just(Map.of("job_id", 3619)));
+
+        assertThat(service.registerPasswordChange(cluster, body)).isEqualTo(3619L);
+        verify(clients).configWebClient(cluster);
+        verify(postUriSpec).uri("/operations/password-tx");
+        verify(postUriSpec, never()).uri("/operations/password");
+        assertThat(objectMapper.valueToTree(body).get("expected_hash").asText()).isEqualTo("$6$old$hash");
+        assertThat(body.toString()).doesNotContain("$6$new$hash", "$6$old$hash");
+
+        var result = new JobResultResponseDTO("13", "password-tx", 3619L, "SUCCESS", null, null, null);
+        when(responseSpec.bodyToMono(JobResultResponseDTO.class)).thenReturn(Mono.just(result));
+        assertThat(service.getResult(cluster, "password-tx", 13L)).isEqualTo(result);
+        verify(getUriSpec).uri("/operations/password-tx/13");
+    }
+
     @Test
     @DisplayName("그룹 작업은 /operations/group으로 op에 맞는 값만 실어 등록하고 작업 번호를 돌려준다")
     void registersGroupChange() {

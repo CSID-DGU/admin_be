@@ -67,7 +67,7 @@ class HomeCleanupSchedulerTest {
     @DisplayName("삭제 시도가 만들어지면 작업을 등록하고 작업 번호를 적는다")
     void registersJob() {
         candidates(7L);
-        when(homeCleanupService.begin(eq(7L), any())).thenReturn(Optional.of(TARGET));
+        when(homeCleanupService.begin(eq(7L), eq("FARM"), any())).thenReturn(Optional.of(TARGET));
         when(jobClient.registerHomeDelete("FARM", new HomeDeleteRegisterRequestDTO(CLEANUP_ID, "hong", 55010L)))
                 .thenReturn(900L);
 
@@ -81,7 +81,7 @@ class HomeCleanupSchedulerTest {
     @DisplayName("지울 홈이 아니면 작업을 등록하지 않는다")
     void skipsWhenNothingToDelete() {
         candidates(7L);
-        when(homeCleanupService.begin(eq(7L), any())).thenReturn(Optional.empty());
+        when(homeCleanupService.begin(eq(7L), eq("FARM"), any())).thenReturn(Optional.empty());
 
         scheduler.runHomeCleanup();
 
@@ -92,7 +92,7 @@ class HomeCleanupSchedulerTest {
     @DisplayName("등록 응답을 받지 못하면 실패로 닫지 않고 결과 확인에 맡긴다")
     void unconfirmedRegistrationIsLeftToPoller() {
         candidates(7L);
-        when(homeCleanupService.begin(eq(7L), any())).thenReturn(Optional.of(TARGET));
+        when(homeCleanupService.begin(eq(7L), eq("FARM"), any())).thenReturn(Optional.of(TARGET));
         when(jobClient.registerHomeDelete(any(String.class), any())).thenThrow(new JobRegistrationUnconfirmedException(
                 "timeout", ErrorCode.HOME_DELETE_FAILED, new RuntimeException()));
 
@@ -106,7 +106,7 @@ class HomeCleanupSchedulerTest {
     @DisplayName("등록이 거절되면 실패로 닫고 관리자에게 알린다")
     void rejectedRegistrationFailsAndNotifies() {
         candidates(7L);
-        when(homeCleanupService.begin(eq(7L), any())).thenReturn(Optional.of(TARGET));
+        when(homeCleanupService.begin(eq(7L), eq("FARM"), any())).thenReturn(Optional.of(TARGET));
         when(jobClient.registerHomeDelete(any(String.class), any())).thenThrow(new RuntimeException("400"));
         when(homeCleanupService.fail(CLEANUP_ID, HomeCleanupScheduler.REGISTRATION_FAILED))
                 .thenReturn(Optional.of(TARGET));
@@ -120,8 +120,8 @@ class HomeCleanupSchedulerTest {
     @DisplayName("한 사용자에서 오류가 나도 나머지 사용자는 계속 처리한다")
     void oneFailureDoesNotStopOthers() {
         candidates(7L, 8L);
-        when(homeCleanupService.begin(eq(7L), any())).thenThrow(new RuntimeException("db"));
-        when(homeCleanupService.begin(eq(8L), any())).thenReturn(Optional.of(TARGET));
+        when(homeCleanupService.begin(eq(7L), eq("FARM"), any())).thenThrow(new RuntimeException("db"));
+        when(homeCleanupService.begin(eq(8L), eq("FARM"), any())).thenReturn(Optional.of(TARGET));
         when(jobClient.registerHomeDelete(any(String.class), any())).thenReturn(901L);
 
         scheduler.runHomeCleanup();

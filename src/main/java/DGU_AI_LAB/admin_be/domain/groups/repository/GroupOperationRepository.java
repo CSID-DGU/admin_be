@@ -20,7 +20,7 @@ public interface GroupOperationRepository extends JpaRepository<GroupOperation, 
 
     List<GroupOperation> findAllByStatus(GroupOperationStatus status);
 
-    boolean existsByKindAndGroupNameAndStatus(GroupOperationKind kind, String groupName, GroupOperationStatus status);
+    boolean existsByServerNameAndKindAndGroupNameAndStatus(String serverName, GroupOperationKind kind, String groupName, GroupOperationStatus status);
 
     boolean existsByKindAndUser_UserIdAndGroup_GroupIdAndStatus(GroupOperationKind kind, Long userId, Long groupId,
                                                                GroupOperationStatus status);

@@ -77,6 +77,9 @@ public class PodController implements PodApi {
     @DeleteMapping({"/api/admin/clusters/{clusterId}/pods/{podName}", "/api/admin/pods/{podName}"})
     public ResponseEntity<SuccessResponse<?>> deleteOrphanPod(
             @PathVariable(required = false) String clusterId, @PathVariable String podName) {
+        if (clusterId == null || clusterId.isBlank()) {
+            throw new BusinessException("삭제할 Pod의 클러스터를 지정해야 합니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
         podService.deleteOrphanPod(clusterOrLegacy(clusterId), podName);
         return SuccessResponse.ok(null);
     }

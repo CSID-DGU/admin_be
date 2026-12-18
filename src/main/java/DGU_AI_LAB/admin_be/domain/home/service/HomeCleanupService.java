@@ -30,14 +30,17 @@ public class HomeCleanupService {
 
     /** 등록할 작업의 내용. 엔티티를 트랜잭션 밖으로 내보내지 않으려고 값만 담는다. */
     public record Target(Long cleanupId, String ubuntuUsername, Long ubuntuUid, LocalDateTime lastContainerEndedAt,
-                         Long sizeBytes) {
+                         Long sizeBytes, String serverName) {
+        public Target(Long id, String username, Long uid, LocalDateTime endedAt, Long bytes) {
+            this(id, username, uid, endedAt, bytes, "FARM");
+        }
         public Target(Long cleanupId, String ubuntuUsername, Long ubuntuUid, LocalDateTime lastContainerEndedAt) {
             this(cleanupId, ubuntuUsername, ubuntuUid, lastContainerEndedAt, null);
         }
 
         static Target of(HomeCleanup cleanup) {
             return new Target(cleanup.getHomeCleanupId(), cleanup.getUbuntuUsername(), cleanup.getUbuntuUid(),
-                    cleanup.getLastContainerEndedAt(), cleanup.getSizeBytes());
+                    cleanup.getLastContainerEndedAt(), cleanup.getSizeBytes(), cleanup.getServerName());
         }
     }
 
@@ -49,24 +52,37 @@ public class HomeCleanupService {
      */
     @Transactional
     public Optional<Target> begin(Long userId, LocalDateTime now) {
+        return begin(userId, User.PRIMARY_SERVER, now);
+    }
+
+    @Transactional
+    public Optional<Target> begin(Long userId, String serverName, LocalDateTime now) {
+        serverName = DGU_AI_LAB.admin_be.global.cluster.ClusterId.canonical(serverName);
         User user = userRepository.findByIdForUpdate(userId).orElseThrow();
-        if (user.getUbuntuUsername() == null || user.getUbuntuUid() == null
-                || user.hasOpenRequest(User.PRIMARY_SERVER)) {
+        if (user.getUbuntuUsername() == null || user.ubuntuAccount(serverName).map(a -> a.getUid()).isEmpty()
+                || user.hasOpenRequest(serverName)) {
             return Optional.empty();
         }
-        Optional<LocalDateTime> endedAt = user.lastContainerEndedAt(User.PRIMARY_SERVER)
+        Optional<LocalDateTime> endedAt = user.lastContainerEndedAt(serverName)
                 .filter(ended -> ended.isBefore(retentionPolicy.deletableEndedBefore(now)));
-        if (endedAt.isEmpty() || cleanupRepository.existsByUser_UserIdAndStatusInAndLastContainerEndedAtGreaterThanEqual(
-                userId, SETTLED_OR_RUNNING, endedAt.get())) {
+        if (endedAt.isEmpty() || !retentionPolicy.eligible(serverName, endedAt.get().toLocalDate())
+                || cleanupRepository.existsByUser_UserIdAndServerNameAndStatusInAndLastContainerEndedAtGreaterThanEqual(
+                userId, serverName, SETTLED_OR_RUNNING, endedAt.get())) {
             return Optional.empty();
         }
-        return Optional.of(Target.of(cleanupRepository.save(HomeCleanup.start(user, endedAt.get()))));
+        return Optional.of(Target.of(cleanupRepository.save(HomeCleanup.start(user, serverName, endedAt.get()))));
     }
 
     /** 홈을 지우는 중인지. 그 사이 새 신청은 받지 않는다 — 승인되면 지워지는 홈 위에 컨테이너가 뜬다. */
     @Transactional(readOnly = true)
     public boolean isDeleting(Long userId) {
         return cleanupRepository.existsByUser_UserIdAndStatus(userId, HomeCleanupStatus.PROCESSING);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isDeleting(Long userId, String serverName) {
+        return cleanupRepository.existsByUser_UserIdAndServerNameAndStatus(userId,
+                DGU_AI_LAB.admin_be.global.cluster.ClusterId.canonical(serverName), HomeCleanupStatus.PROCESSING);
     }
 
     @Transactional

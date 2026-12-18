@@ -331,9 +331,39 @@ class UserRepositoryTest {
         assertThat(userRepository.findHomeCleanupCandidates(cutoff, Status.openStatuses(), "LAB")).doesNotContain(user1);
     }
 
+
+    @Test
+    void labHomeWaitsForLastLabPodButNotFarmPod() {
+        ReflectionTestUtils.setField(user1, "ubuntuUsername", "labuser");
+        user1.assignUbuntuAccount("LAB", 31001L, 31001L);
+        userRepository.saveAndFlush(user1);
+        Long pod1 = persistRequest(user1, "LAB");
+        Long pod3 = persistRequest(user1, "LAB");
+        persistRequest(user1, "FARM"); // 다른 클러스터의 활성 신청
+        LocalDateTime ended = LocalDateTime.of(2026, 1, 1, 0, 0);
+        endRequest(pod1, ended);
+        assertThat(userRepository.findHomeCleanupCandidates(ended.plusDays(100), Status.openStatuses(), "LAB")).isEmpty();
+        endRequest(pod3, ended.plusDays(50));
+        assertThat(userRepository.findHomeCleanupCandidates(ended.plusDays(49), Status.openStatuses(), "LAB")).isEmpty();
+        assertThat(userRepository.findHomeCleanupCandidates(ended.plusDays(51), Status.openStatuses(), "LAB"))
+                .extracting(User::getUserId).contains(user1.getUserId());
+        assertThat(userRepository.findHomeCleanupCandidates(ended.plusDays(100), Status.openStatuses(), "FARM")).isEmpty();
+    }
+
+    private void endRequest(Long id, LocalDateTime ended) {
+        entityManager.getEntityManager()
+                .createNativeQuery("UPDATE requests SET status='DELETED', approved_at=:t, updated_at=:t WHERE request_id=:id")
+                .setParameter("t", ended).setParameter("id", id).executeUpdate();
+        entityManager.clear();
+    }
+
     private Long persistRequest(User user) {
+        return persistRequest(user, "FARM");
+    }
+
+    private Long persistRequest(User user, String cluster) {
         ResourceGroup rg = entityManager.persist(ResourceGroup.builder()
-                .resourceGroupName("rg" + System.nanoTime()).description("GPU").serverName("FARM").build());
+                .resourceGroupName("rg" + System.nanoTime()).description("GPU").serverName(cluster).build());
         ContainerImage image = entityManager.persist(ContainerImage.builder()
                 .imageName("img" + System.nanoTime()).imageVersion("1").cudaVersion("11.8").description("d").build());
         Request r = entityManager.persist(Request.builder()

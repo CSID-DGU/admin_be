@@ -170,7 +170,7 @@ public class RequestSchedulerServiceTest {
                 reqExpired.getPodName(),
                 "없음",
                 reqExpired.getExpiresAt().toLocalDate().toString(),
-                messageUtils.get("notification.home.kept", "testuser"));
+                messageUtils.get("notification.home.kept", "testuser", "FARM"));
 
         verify(alarmService).notifyUser(
                 eq(testUser.getName()),
@@ -300,7 +300,7 @@ public class RequestSchedulerServiceTest {
                 request.getExpiresAt().toLocalDate().toString(),
                 request.getResourceGroup().getServerName(),
                 request.getUbuntuUsername(),
-                messageUtils.get("notification.home.kept", request.getUbuntuUsername())
+                messageUtils.get("notification.home.kept", request.getUbuntuUsername(), request.getServerName())
         );
 
         verify(alarmService).notifyUser(

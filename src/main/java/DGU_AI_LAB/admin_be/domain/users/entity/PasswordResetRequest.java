@@ -29,7 +29,7 @@ import lombok.NoArgsConstructor;
  * <pre>
  * PENDING ──승인──▶ PROCESSING ──작업 성공──▶ FULFILLED
  *    │  ▲               │
- *    │  └──작업 실패─────┘
+ *    │  └──전체 보상 복구 확인──┘
  *    ├──승인(리눅스 계정 없음)──▶ FULFILLED
  *    └──거절──▶ DENIED
  * </pre>
@@ -42,7 +42,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class PasswordResetRequest extends BaseTimeEntity {
 
-    /** config-server 작업 기록의 키로 쓴다(password-reset-번호). 관리자·사용자에게 보이는 번호는 변경 요청 번호다. */
+    /** 재설정 신청의 ID. 신규 원격 작업은 targets의 시도 ID를 사용한다. */
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "password_reset_request_id")
@@ -63,9 +63,60 @@ public class PasswordResetRequest extends BaseTimeEntity {
     @Column(name = "ubuntu_password_hash")
     private String ubuntuPasswordHash;
 
-    /** 컨테이너에 반영하는 작업의 번호. 같은 신청을 다시 승인하면 새 작업이라, 어느 작업의 결과인지 이 번호로 가린다. */
+    /** 구버전 단일 FARM 작업 번호. V31 이관 이후 신규 작업 번호는 targets에 기록한다. */
     @Column(name = "job_id")
     private Long jobId;
+
+    @Column(length = 24, nullable = false)
+    private String executionPhase = "READY";
+    /** 기존 DB SSH 해시. 실행기는 이 값과의 일치 여부를 검사하며 로그/API에는 노출하지 않는다. */
+    @Column(length = 255)
+    private String rollbackHash;
+
+    @jakarta.persistence.ElementCollection(fetch = FetchType.EAGER)
+    @jakarta.persistence.CollectionTable(name = "password_reset_targets",
+            joinColumns = @JoinColumn(name = "password_reset_request_id"))
+    @jakarta.persistence.MapKeyColumn(name = "server_name", length = 16)
+    private java.util.Map<String, PasswordResetTarget> targets = new java.util.TreeMap<>();
+
+    public void prepareTargets() {
+        if ("ROLLED_BACK".equals(executionPhase)) targets.clear();
+        if (targets.isEmpty()) {
+            user.getUbuntuAccounts().stream().filter(UbuntuAccount::isActive)
+                    .forEach(a -> targets.put(a.getServerName(), new PasswordResetTarget(a.getUsername())));
+        } else {
+            targets.values().forEach(PasswordResetTarget::retry);
+        }
+        if (!targets.isEmpty()) {
+            rollbackHash = user.getUbuntuPasswordHash();
+            if (rollbackHash == null || !rollbackHash.startsWith("$6$")) {
+                throw new BusinessException("기존 SSH 비밀번호를 확인할 수 없어 변경을 시작하지 않습니다.", ErrorCode.INVALID_REQUEST_STATUS);
+            }
+        }
+        executionPhase = "APPLYING";
+    }
+
+    public boolean hasAttemptedTargets() { return !targets.isEmpty() && !"ROLLED_BACK".equals(executionPhase); }
+
+    public void beginRollback() {
+        if (targets.values().stream().anyMatch(t -> !t.terminal())) throw new IllegalStateException("진행 중인 변경과 롤백은 겹칠 수 없습니다.");
+        executionPhase = "ROLLING_BACK";
+        targets.values().forEach(PasswordResetTarget::prepareRollback);
+    }
+    public void recoveryRequired() { executionPhase = "RECOVERY_REQUIRED"; }
+    public boolean rollingBack() { return targets.values().stream().anyMatch(t -> t.getRollbackState() != null); }
+    public void rolledBack() {
+        if (!targets.values().stream().allMatch(t -> "SUCCESS".equals(t.getRollbackState()))) throw new IllegalStateException("미확인 롤백");
+        executionPhase = "ROLLED_BACK";
+        rollbackHash = null;
+        changeRequest.returnToPending();
+    }
+
+    private void requireNoAttemptedTargets() {
+        if (hasAttemptedTargets()) throw new BusinessException(
+                "서버 반영 또는 복구 중인 비밀번호는 변경하거나 거절할 수 없습니다. 전체 복구가 확인될 때까지 재승인할 수 없습니다.",
+                ErrorCode.PASSWORD_RESET_IN_PROGRESS);
+    }
 
     private PasswordResetRequest(ChangeRequest changeRequest, User user, PasswordHashes hashes) {
         this.changeRequest = changeRequest;
@@ -85,6 +136,7 @@ public class PasswordResetRequest extends BaseTimeEntity {
     /** 승인 전이면 새 비밀번호를 다시 정할 수 있다. 사용자가 신청을 다시 낸 경우다. */
     public void replacePassword(PasswordHashes hashes) {
         ensurePending();
+        requireNoAttemptedTargets();
         this.passwordHash = hashes.web();
         this.ubuntuPasswordHash = hashes.ubuntu();
     }
@@ -100,12 +152,14 @@ public class PasswordResetRequest extends BaseTimeEntity {
         ensurePending();
         changeRequest.approve(admin, adminComment);
         clearPassword();
+        executionPhase = "COMPLETED";
     }
 
     public void completeJob() {
         requireProcessing();
         changeRequest.completeProcessing();
         clearPassword();
+        executionPhase = "COMPLETED";
     }
 
     /** 작업이 실패했다. 다시 승인하거나 거절할 수 있게 승인 전으로 되돌린다. */
@@ -117,6 +171,7 @@ public class PasswordResetRequest extends BaseTimeEntity {
 
     public void deny(User admin, String adminComment) {
         ensurePending();
+        requireNoAttemptedTargets();
         changeRequest.deny(admin, adminComment);
         clearPassword();
     }
@@ -124,6 +179,7 @@ public class PasswordResetRequest extends BaseTimeEntity {
     /** 신청자가 비활성화·탈퇴돼 검토 없이 닫는다. */
     public void closeWithoutReview() {
         ensurePending();
+        requireNoAttemptedTargets();
         changeRequest.closeWithoutReview();
         clearPassword();
     }
@@ -135,6 +191,7 @@ public class PasswordResetRequest extends BaseTimeEntity {
     private void clearPassword() {
         this.passwordHash = null;
         this.ubuntuPasswordHash = null;
+        this.rollbackHash = null;
     }
 
     /** 승인 전인지 확인한다. 반영 중이면 PASSWORD_RESET_IN_PROGRESS, 끝난 신청이면 PASSWORD_RESET_ALREADY_CLOSED. */

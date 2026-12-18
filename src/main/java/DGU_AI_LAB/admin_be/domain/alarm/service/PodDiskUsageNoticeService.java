@@ -37,9 +37,12 @@ public class PodDiskUsageNoticeService {
 
     /** @return 안내를 보내기로 했으면 true. 이미 끝난 신청이면 보내지 않고 false. */
     @Transactional(readOnly = true)
-    public boolean notifyDiskUsage(Long requestId, PodDiskUsageNoticeDTO notice) {
+    public boolean notifyDiskUsage(String clusterId, Long requestId, PodDiskUsageNoticeDTO notice) {
         Request request = requestRepository.findById(requestId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (!DGU_AI_LAB.admin_be.global.cluster.ClusterId.canonical(clusterId).equals(request.getServerName())) {
+            throw new BusinessException("호출한 클러스터와 신청의 클러스터가 다릅니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
         if (!Status.activeStatuses().contains(request.getStatus())) {
             log.info("디스크 경고 생략 — 사용 중인 신청이 아님: requestId={}, status={}", requestId, request.getStatus());
             return false;

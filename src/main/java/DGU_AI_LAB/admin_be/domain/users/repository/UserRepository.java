@@ -108,7 +108,7 @@ public interface UserRepository extends JpaRepository<User,Long> {
      * 판정은 HomeCleanupService가 한다.
      */
     @Query("SELECT u FROM User u " +
-            "WHERE u.ubuntuUsername IS NOT NULL AND u.ubuntuUid IS NOT NULL " +
+            "WHERE u.ubuntuUsername IS NOT NULL AND EXISTS (SELECT a FROM UbuntuAccount a WHERE a.user = u AND a.serverName = UPPER(:serverName) AND a.uid IS NOT NULL) " +
             "  AND NOT EXISTS (SELECT r FROM Request r WHERE r.user = u AND r.status IN :openStatuses " +
             "         AND r.clusterId = UPPER(:serverName)) " +
             "  AND (SELECT MAX(d.updatedAt) FROM Request d WHERE d.user = u " +
@@ -124,7 +124,7 @@ public interface UserRepository extends JpaRepository<User,Long> {
      * [from, to) 안이고 탈퇴·비활성화되지 않은 사용자다(비활성 사용자에게 "새로 신청"하라고 안내하지 않는다).
      */
     @Query("SELECT u FROM User u " +
-            "WHERE u.ubuntuUsername IS NOT NULL AND u.ubuntuUid IS NOT NULL AND u.deletedAt IS NULL AND u.isActive = true " +
+            "WHERE u.ubuntuUsername IS NOT NULL AND EXISTS (SELECT a FROM UbuntuAccount a WHERE a.user = u AND a.serverName = UPPER(:serverName) AND a.uid IS NOT NULL) AND u.deletedAt IS NULL AND u.isActive = true " +
             "  AND NOT EXISTS (SELECT r FROM Request r WHERE r.user = u AND r.status IN :openStatuses " +
             "         AND r.clusterId = UPPER(:serverName)) " +
             "  AND (SELECT MAX(d.updatedAt) FROM Request d WHERE d.user = u " +

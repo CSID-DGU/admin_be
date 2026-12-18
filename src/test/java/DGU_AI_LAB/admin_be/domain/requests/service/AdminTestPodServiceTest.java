@@ -39,8 +39,10 @@ class AdminTestPodServiceTest {
     private final PortRequestService ports = mock(PortRequestService.class);
     private final GroupRepository groups = mock(GroupRepository.class);
     private final GroupMembershipPolicy groupPolicy = mock(GroupMembershipPolicy.class);
+    private final DGU_AI_LAB.admin_be.domain.home.service.HomeCleanupService homeCleanup =
+            mock(DGU_AI_LAB.admin_be.domain.home.service.HomeCleanupService.class);
     private final AdminTestPodService service =
-            new AdminTestPodService(users, nodes, images, requests, ports, groups, groupPolicy);
+            new AdminTestPodService(users, nodes, images, requests, ports, groups, groupPolicy, homeCleanup);
 
     private final User admin = mock(User.class);
     private final ResourceGroup rg1 = mock(ResourceGroup.class);
@@ -80,6 +82,20 @@ class AdminTestPodServiceTest {
         ArgumentCaptor<Request> cap = ArgumentCaptor.forClass(Request.class);
         verify(requests, times(1)).saveAndFlush(cap.capture());
         assertThat(cap.getValue().getResourceGroup()).isSameAs(rg2);
+    }
+
+
+    @Test
+    void labHomeDeletionBlocksOnlyLabTestPodRequests() {
+        givenBase(List.of(node("farm2", rg1)));
+        when(homeCleanup.isDeleting(1L, "LAB")).thenReturn(true);
+        assertThatThrownBy(() -> service.create(1L,
+                new TestPodCreateRequestDTO("LAB", 9L, null, null, null, null)))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.HOME_CLEANUP_IN_PROGRESS);
+        verify(requests, never()).saveAndFlush(any());
+        service.create(1L, new TestPodCreateRequestDTO("FARM", 9L, null, null, null, null));
+        verify(requests).saveAndFlush(any());
     }
 
     private void givenBase(List<Node> all) {

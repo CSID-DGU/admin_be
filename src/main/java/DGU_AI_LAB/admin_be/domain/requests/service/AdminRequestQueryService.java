@@ -34,6 +34,7 @@ public class AdminRequestQueryService {
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestQueryService requestQueryService;
     private final PodStatusCache podStatusCache;
+    private final DGU_AI_LAB.admin_be.domain.users.repository.PasswordResetRequestRepository passwordResetRequestRepository;
 
     /** 시작 시각을 주지 않았을 때 쓰는 하한 — 어떤 신청보다도 앞선 시각이다. */
     private static final LocalDateTime EARLIEST = LocalDateTime.of(1970, 1, 1, 0, 0);
@@ -108,7 +109,11 @@ public class AdminRequestQueryService {
 
     public List<ChangeRequestResponseDTO> getAllChangeRequests() {
         return changeRequestRepository.findAllByStatusNot(Status.DELETED).stream()
-                .map(ChangeRequestResponseDTO::fromEntity)
+                .map(c -> ChangeRequestResponseDTO.fromEntity(c,
+                        c.getChangeType() == DGU_AI_LAB.admin_be.domain.requests.entity.ChangeType.PASSWORD
+                        ? passwordResetRequestRepository.findByChangeRequest_ChangeRequestId(c.getChangeRequestId())
+                            .map(DGU_AI_LAB.admin_be.domain.users.dto.response.PasswordExecutionDTO::from).orElse(null)
+                        : null))
                 .collect(Collectors.toList());
     }
 }

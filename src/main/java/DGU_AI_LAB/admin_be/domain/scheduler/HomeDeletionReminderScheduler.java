@@ -59,21 +59,24 @@ public class HomeDeletionReminderScheduler {
         // 삭제일 today+1 ~ today+window 에 해당하는 마지막 컨테이너 종료일 범위를 시각으로 바꾼다.
         LocalDate firstEnded = retentionPolicy.containerEndDateFor(today.plusDays(1));
         LocalDate lastEnded = retentionPolicy.containerEndDateFor(today.plusDays(window));
-        List<User> users = userRepository.findHomeReminderCandidates(
-                firstEnded.atStartOfDay(), lastEnded.plusDays(1).atStartOfDay(), Status.openStatuses(), User.PRIMARY_SERVER);
-        for (User user : users) {
-            try {
-                remind(user, today);
-            } catch (Exception e) {
-                // 한 사용자의 실패가 나머지를 막지 않게 한다. 키는 실패 시 풀려 있어 다음 실행에서 다시 본다.
-                log.error("[homeReminder] 홈 삭제 안내 실패: userId={}", user.getUserId(), e);
+        for (String cluster : retentionPolicy.enabledClusters()) {
+            List<User> users = userRepository.findHomeReminderCandidates(
+                    firstEnded.atStartOfDay(), lastEnded.plusDays(1).atStartOfDay(), Status.openStatuses(), cluster);
+            for (User user : users) {
+                try {
+                    remind(user, cluster, today);
+                } catch (Exception e) {
+                    // 한 사용자의 실패가 나머지를 막지 않게 한다. 키는 실패 시 풀려 있어 다음 실행에서 다시 본다.
+                    log.error("[homeReminder] 홈 삭제 안내 실패: userId={}", user.getUserId(), e);
+                }
             }
         }
+
     }
 
-    private void remind(User user, LocalDate today) {
-        Optional<LocalDateTime> endedAt = user.lastContainerEndedAt(User.PRIMARY_SERVER);
-        if (endedAt.isEmpty()) {
+    private void remind(User user, String cluster, LocalDate today) {
+        Optional<LocalDateTime> endedAt = user.lastContainerEndedAt(cluster);
+        if (endedAt.isEmpty() || !retentionPolicy.eligible(cluster, endedAt.get().toLocalDate())) {
             return;
         }
         LocalDate deletionDate = retentionPolicy.announcedDeletionDate(endedAt.get().toLocalDate());
@@ -81,15 +84,15 @@ public class HomeDeletionReminderScheduler {
         if (daysLeft < 1 || daysLeft > REMIND_DAYS_BEFORE.get(0)) {
             return;
         }
-        String key = "email:home-delete-reminder:" + user.getUserId() + ":" + stageOf(daysLeft) + ":" + deletionDate;
+        String key = "email:home-delete-reminder:" + cluster + ":" + user.getUserId() + ":" + stageOf(daysLeft) + ":" + deletionDate;
         if (isDuplicate(key)) {
             return;
         }
         boolean sent;
         try {
             String subject = messageUtils.get("notification.user.home-delete-reminder.subject", String.valueOf(daysLeft));
-            String body = messageUtils.get("notification.user.home-delete-reminder.body",
-                    user.getName(), user.getUbuntuUsername(), String.valueOf(daysLeft), deletionDate.toString());
+            String body = "[" + cluster + "] " + messageUtils.get("notification.user.home-delete-reminder.body",
+                    user.getName(), user.ubuntuUsernameOn(cluster), String.valueOf(daysLeft), deletionDate.toString());
             sent = alarmService.notifyUser(user.getName(), user.getEmail(), subject, body);
         } catch (RuntimeException e) {
             release(key);

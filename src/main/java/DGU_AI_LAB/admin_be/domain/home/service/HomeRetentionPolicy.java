@@ -22,9 +22,29 @@ public class HomeRetentionPolicy {
     @Value("${home-retention.delete-days:40}")
     private int deleteDays = 40;
 
+    // LAB은 기존 홈을 소급 삭제하지 않도록 활성화와 최초 종료일을 모두 명시해야 한다.
+    @Value("${home-retention.lab-enabled:false}")
+    private boolean labEnabled;
+    @Value("${home-retention.lab-ended-on-or-after:}")
+    private String labEndedOnOrAfter = "";
+
+    public java.util.List<String> enabledClusters() {
+        return labEnabled ? java.util.List.of("FARM", "LAB") : java.util.List.of("FARM");
+    }
+
+    public boolean eligible(String cluster, LocalDate endedOn) {
+        String id = DGU_AI_LAB.admin_be.global.cluster.ClusterId.canonical(cluster);
+        return id.equals("FARM") || (labEnabled && !labEndedOnOrAfter.isBlank()
+                && !endedOn.isBefore(LocalDate.parse(labEndedOnOrAfter)));
+    }
+
     /** 알린 날보다 먼저 지우는 설정이면 기동하지 않는다 — 사용자가 안내받은 날 전에 홈이 사라진다. */
     @PostConstruct
     void validate() {
+        if (labEnabled) {
+            if (labEndedOnOrAfter.isBlank()) throw new IllegalStateException("LAB 홈 정리 최초 종료일을 지정해야 합니다.");
+            LocalDate.parse(labEndedOnOrAfter);
+        }
         if (announcedDays < 0 || deleteDays < announcedDays) {
             throw new IllegalStateException("home-retention.delete-days(" + deleteDays
                     + ")는 home-retention.announced-days(" + announcedDays + ") 이상이어야 한다");

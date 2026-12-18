@@ -15,6 +15,8 @@ import java.util.Optional;
 /** 상태는 변경 요청(change_request)에 있으므로, 상태로 거르는 조회는 모두 변경 요청과 함께 읽는다. */
 public interface PasswordResetRequestRepository extends JpaRepository<PasswordResetRequest, Long> {
 
+    Optional<PasswordResetRequest> findByChangeRequest_ChangeRequestId(Long changeRequestId);
+
     /** 변경 요청 행도 함께 잠가, 잠금을 기다리는 동안 커밋된 상태를 본다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM PasswordResetRequest r JOIN FETCH r.changeRequest c WHERE c.changeRequestId = :changeRequestId")

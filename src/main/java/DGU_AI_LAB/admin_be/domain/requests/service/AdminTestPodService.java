@@ -45,6 +45,7 @@ public class AdminTestPodService {
     private final PortRequestService portRequestService;
     private final GroupRepository groupRepository;
     private final GroupMembershipPolicy groupMembershipPolicy;
+    private final DGU_AI_LAB.admin_be.domain.home.service.HomeCleanupService homeCleanupService;
 
     /** @return 만든 신청 번호들 */
     @Transactional
@@ -54,6 +55,9 @@ public class AdminTestPodService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         if (admin.getUbuntuUsername() == null || admin.getUbuntuUsername().isBlank()) {
             throw new BusinessException(ErrorCode.UBUNTU_USERNAME_NOT_ASSIGNED);
+        }
+        if (homeCleanupService.isDeleting(adminUserId, clusterId)) {
+            throw new BusinessException(ErrorCode.HOME_CLEANUP_IN_PROGRESS);
         }
         ContainerImage image = containerImageRepository.findById(dto.imageId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));

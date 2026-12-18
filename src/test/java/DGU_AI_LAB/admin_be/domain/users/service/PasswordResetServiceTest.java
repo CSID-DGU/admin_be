@@ -37,6 +37,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -132,6 +133,183 @@ class PasswordResetServiceTest {
         verifyNoInteractions(tokenService, userLoginService);
     }
 
+
+    private void answer(PasswordResetRequest reset, String cluster, String phase) {
+        var target = reset.getTargets().get(cluster);
+        when(jobClient.getResult(cluster, "password-tx", target.getOperationId())).thenReturn(
+            new DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO(
+                String.valueOf(target.getOperationId()), "password-tx", target.getJobId() == null ? 77L : target.getJobId(), phase, null, null, null));
+    }
+
+    private void rollbackAnswer(PasswordResetRequest reset, String cluster, String phase) {
+        var t = reset.getTargets().get(cluster);
+        when(jobClient.getResult(cluster, "password-tx", t.getRollbackOperationId())).thenReturn(
+            new DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO(
+                String.valueOf(t.getRollbackOperationId()), "password-tx", t.getRollbackJobId(), phase, null, null, null));
+    }
+
+    @Nested
+    class ClusterApplication {
+        @Test
+        void labOnlyUsesLabAndWaitsBeforeUpdatingWeb() {
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("LAB"), any())).thenReturn(88L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            assertThat(reset.getTargets()).containsOnlyKeys("LAB");
+            assertUserUnchanged();
+            answer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertThat(user.getPassword()).isEqualTo(NEW.web());
+            assertThat(user.getUbuntuPasswordHash()).isEqualTo(NEW.ubuntu());
+            verify(jobClient, never()).registerPasswordChange(eq("FARM"), any());
+        }
+
+        @Test
+        void partialFailureCompensatesBothClustersBeforeReturningPending() {
+            withAccount();
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("FARM"), any())).thenReturn(77L, 177L);
+            when(jobClient.registerPasswordChange(eq("LAB"), any())).thenReturn(88L, 188L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "FARM", "SUCCESS");
+            answer(reset, "LAB", "FAIL");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("ROLLING_BACK");
+            assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
+            assertThat(service.returnToPending(CHANGE_ID)).isEmpty();
+            assertThatThrownBy(() -> reset.replacePassword(NEW)).isInstanceOf(BusinessException.class);
+            service.advance(CHANGE_ID);
+            verify(jobClient).registerPasswordChange(eq("FARM"), argThat(d ->
+                    d.passwdHash().equals("$6$old$hash") && d.expectedHash().equals(NEW.ubuntu())));
+            verify(jobClient).registerPasswordChange(eq("LAB"), argThat(d ->
+                    d.passwdHash().equals("$6$old$hash") && d.expectedHash().equals(NEW.ubuntu())));
+            rollbackAnswer(reset, "FARM", "SUCCESS");
+            rollbackAnswer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(reset.getStatus()).isEqualTo(Status.PENDING);
+            assertThat(reset.getRollbackHash()).isNull();
+            assertUserUnchanged();
+            verifyNoInteractions(notifier);
+        }
+
+        @Test
+        void failedRollbackIsRecoveryRequiredAndCannotBeReapprovedOrDenied() {
+            withAccount();
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("FARM"), any())).thenReturn(77L, 177L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "FARM", "FAIL");
+            service.advance(CHANGE_ID);
+            service.advance(CHANGE_ID);
+            rollbackAnswer(reset, "FARM", "FAIL");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
+            assertThatThrownBy(() -> service.approve(CHANGE_ID, ADMIN_ID, "중복")).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.deny(CHANGE_ID, ADMIN_ID, "취소")).isInstanceOf(BusinessException.class);
+            service.advance(CHANGE_ID);
+            verify(jobClient, times(2)).registerPasswordChange(eq("FARM"), any());
+            assertUserUnchanged();
+            verifyNoInteractions(notifier);
+        }
+
+        @Test
+        void rejectedClusterIsNotChangedAndSuccessfulPeerIsCompensated() {
+            withAccount();
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("FARM"), any()))
+                    .thenThrow(new DGU_AI_LAB.admin_be.domain.requests.job.PasswordRegistrationRejectedException());
+            when(jobClient.registerPasswordChange(eq("LAB"), any())).thenReturn(88L, 188L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            service.advance(CHANGE_ID);
+            rollbackAnswer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("ROLLED_BACK");
+            assertUserUnchanged();
+            verify(jobClient, times(1)).registerPasswordChange(eq("FARM"), any());
+            verifyNoInteractions(notifier);
+        }
+
+        @Test
+        void noCompensationWhileAnotherClusterMayStillBeApplying() {
+            withAccount();
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(anyString(), any())).thenReturn(77L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "FARM", "FAIL");
+            answer(reset, "LAB", "UNKNOWN");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(reset.rollingBack()).isFalse();
+            assertUserUnchanged();
+            verify(jobClient, times(2)).registerPasswordChange(anyString(), any());
+        }
+
+        @Test
+        void doubleSuccessUpdatesWebOnlyOnceAndClearsRollbackMaterial() {
+            withAccount();
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(anyString(), any())).thenReturn(77L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "FARM", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertUserUnchanged();
+            answer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("COMPLETED");
+            assertThat(reset.getRollbackHash()).isNull();
+            assertThat(user.getPassword()).isEqualTo(NEW.web());
+            verify(tokenService, times(1)).logout(USER_ID);
+            verify(notifier, times(1)).applied(any());
+            verify(notifier, never()).jobFailed(any(), any(), any(), anyBoolean());
+        }
+
+        @Test
+        void unknownMissingAndStaleResultsDoNotCompleteOrRedispatch() {
+            withAccount();
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("FARM"), any())).thenReturn(77L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            for (String phase : List.of("UNKNOWN", "none", "START", "RETRY")) {
+                answer(reset, "FARM", phase);
+                service.advance(CHANGE_ID);
+                assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
+            }
+            var target = reset.getTargets().get("FARM");
+            when(jobClient.getResult("FARM", "password-tx", target.getOperationId())).thenReturn(
+                new DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO(
+                    String.valueOf(target.getOperationId()), "password-tx", 999L, "SUCCESS", null, null, null));
+            service.advance(CHANGE_ID);
+            assertUserUnchanged();
+            assertThat(target.waiting()).isTrue();
+            verify(jobClient, times(1)).registerPasswordChange(eq("FARM"), any());
+        }
+
+        @Test
+        void responseLostIsQueriedByPersistedAttemptWithoutResending() {
+            withAccount();
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("FARM"), any())).thenThrow(
+                new JobRegistrationUnconfirmedException("timeout", ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED, null));
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            var target = reset.getTargets().get("FARM");
+            ReflectionTestUtils.setField(target, "startedAt", java.time.LocalDateTime.now().minusMinutes(2));
+            answer(reset, "FARM", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertThat(user.getPassword()).isEqualTo(NEW.web());
+            verify(jobClient, times(1)).registerPasswordChange(eq("FARM"), any());
+        }
+    }
+
     @Nested
     @DisplayName("submit")
     class Submit {
@@ -205,11 +383,11 @@ class PasswordResetServiceTest {
 
             PasswordResetSummaryDTO result = service.approve(CHANGE_ID, ADMIN_ID, "확인");
 
-            verify(jobClient).registerPasswordChange("FARM",
-                    new PasswordChangeRegisterRequestDTO(RESET_ID, "honggildong", "$6$new$hash"));
+            verify(jobClient).registerPasswordChange(eq("FARM"),
+                    argThat(d -> d.username().equals("honggildong") && d.passwdHash().equals("$6$new$hash")));
             assertThat(result.status()).isEqualTo("PROCESSING");
             assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
-            assertThat(reset.getJobId()).isEqualTo(77L);
+            assertThat(reset.getTargets().get("FARM").getJobId()).isEqualTo(77L);
             assertThat(reset.getChangeRequest().getReviewedBy()).isSameAs(admin);
             assertThat(reset.getChangeRequest().getAdminComment()).isEqualTo("확인");
             assertUserUnchanged();
@@ -251,17 +429,17 @@ class PasswordResetServiceTest {
         }
 
         @Test
-        @DisplayName("기본 서버 밖에 활성 계정이 있으면 작업을 등록하지 않고 막는다")
+        @DisplayName("양쪽 활성 계정에 각각 작업을 등록한다")
         void rejectsWhenActiveAccountOutsidePrimaryServer() {
             withAccount();
             user.assignUbuntuAccount("LAB", 10002L, 10002L);
             PasswordResetRequest reset = pendingReset();
 
-            assertThatThrownBy(() -> service.approve(CHANGE_ID, ADMIN_ID, "확인"))
-                    .isInstanceOf(BusinessException.class)
-                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.INVALID_REQUEST_STATUS);
-            assertThat(reset.getStatus()).isEqualTo(Status.PENDING);
-            verifyNoInteractions(jobClient);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
+            assertThat(reset.getTargets()).containsOnlyKeys("FARM", "LAB");
+            verify(jobClient).registerPasswordChange(eq("FARM"), any());
+            verify(jobClient).registerPasswordChange(eq("LAB"), any());
             assertUserUnchanged();
         }
 
@@ -281,20 +459,20 @@ class PasswordResetServiceTest {
         }
 
         @Test
-        @DisplayName("작업 등록이 실패하면 신청은 승인 대기로 남고 아무것도 바뀌지 않는다")
+        @DisplayName("등록 예외만으로 원격 미실행을 단정하지 않고 복구 필요로 둔다")
         void registrationFailureLeavesPending() {
             withAccount();
             PasswordResetRequest reset = pendingReset();
             when(jobClient.registerPasswordChange(any(String.class), any()))
                     .thenThrow(new BusinessException(ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED));
 
-            assertThatThrownBy(() -> service.approve(CHANGE_ID, ADMIN_ID, "확인"))
-                    .isInstanceOf(BusinessException.class)
-                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED);
-            assertThat(reset.getStatus()).isEqualTo(Status.PENDING);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
+            assertThat(reset.getExecutionPhase()).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(reset.getTargets().get("FARM").getState()).isEqualTo("WAITING");
             assertThat(reset.getUbuntuPasswordHash()).isEqualTo("$6$new$hash");
             assertUserUnchanged();
-            verify(transactionManager).rollback(any());
+            verify(transactionManager, never()).rollback(any());
         }
 
         @Test

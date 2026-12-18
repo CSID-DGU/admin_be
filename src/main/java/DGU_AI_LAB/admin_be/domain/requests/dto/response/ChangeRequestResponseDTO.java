@@ -32,9 +32,15 @@ public record ChangeRequestResponseDTO(
         @Schema(description = "변경 요청자 정보")
         AdminUserInfo requestedBy,
         @Schema(description = "변경 요청 생성 일시", example = "2026-03-02T15:36:29")
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        DGU_AI_LAB.admin_be.domain.users.dto.response.PasswordExecutionDTO passwordExecution
 ) {
     public static ChangeRequestResponseDTO fromEntity(ChangeRequest changeRequest) {
+        return fromEntity(changeRequest, null);
+    }
+
+    public static ChangeRequestResponseDTO fromEntity(ChangeRequest changeRequest,
+            DGU_AI_LAB.admin_be.domain.users.dto.response.PasswordExecutionDTO execution) {
         return ChangeRequestResponseDTO.builder()
                 .changeRequestId(changeRequest.getChangeRequestId())
                 .originalRequestId(changeRequest.getRequest() == null ? null : changeRequest.getRequest().getRequestId())
@@ -46,6 +52,7 @@ public record ChangeRequestResponseDTO(
                 .adminComment(changeRequest.getAdminComment())
                 .requestedBy(AdminUserInfo.fromEntity(changeRequest.getRequestedBy()))
                 .createdAt(changeRequest.getCreatedAt())
+                .passwordExecution(execution)
                 .build();
     }
 

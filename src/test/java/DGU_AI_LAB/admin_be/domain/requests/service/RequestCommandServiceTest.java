@@ -242,7 +242,7 @@ class RequestCommandServiceTest {
             when(userRepository.findById(1L)).thenReturn(Optional.of(user));
             when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(resourceGroupRepository.findById(any())).thenReturn(Optional.of(rg));
-            when(homeCleanupService.isDeleting(1L)).thenReturn(true);
+            when(homeCleanupService.isDeleting(1L, "FARM")).thenReturn(true);
             SaveRequestRequestDTO dto = mock(SaveRequestRequestDTO.class);
             when(dto.resourceGroupId()).thenReturn(1);
 
