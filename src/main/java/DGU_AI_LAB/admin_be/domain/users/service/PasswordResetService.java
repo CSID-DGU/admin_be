@@ -7,7 +7,6 @@ import DGU_AI_LAB.admin_be.domain.requests.entity.ChangeRequest;
 import DGU_AI_LAB.admin_be.domain.requests.entity.Status;
 import DGU_AI_LAB.admin_be.domain.requests.job.JobClient;
 import DGU_AI_LAB.admin_be.domain.requests.job.JobResults;
-import DGU_AI_LAB.admin_be.domain.requests.job.JobRegistrationUnconfirmedException;
 import DGU_AI_LAB.admin_be.domain.requests.repository.ChangeRequestRepository;
 import DGU_AI_LAB.admin_be.domain.requests.repository.RequestRepository;
 import DGU_AI_LAB.admin_be.domain.users.dto.response.PasswordResetSummaryDTO;
@@ -34,8 +33,7 @@ import java.util.function.Supplier;
  * (상태 전이는 {@link PasswordResetRequest}). 신청은 변경 요청 번호로 가리킨다.
  *
  * <p>웹 비밀번호가 곧 SSH(Ubuntu) 비밀번호라, 컨테이너에 반영된 것을 확인한 뒤에야 DB의 두 해시를 바꾼다.
- * 반영은 작업으로 등록만 하고 돌아오고, 결과는 PasswordResetJobPoller가 {@link #complete}·
- * {@link #returnToPending}으로 반영한다.
+ * 반영은 작업으로 등록하고, 결과 조회와 보상 복구는 {@link #advance}에서 이어간다.
  *
  * <p>사용자 행 잠금으로 트랜잭션을 시작한다. 컨테이너 승인도 같은 행을 잠그고 SSH 해시를 읽으므로, 한 사용자에게
  * 비밀번호 교체 작업과 컨테이너 생성 작업이 함께 돌지 않는다 — 겹치면 새 컨테이너만 옛 비밀번호로 만들어진다.
@@ -102,8 +100,8 @@ public class PasswordResetService {
      * 신청을 승인한다. 리눅스 계정이 있으면 컨테이너에 반영하는 작업을 등록하고 PROCESSING으로 둔 채 돌아온다.
      * 계정이 없으면(첫 승인 전, 또는 회수 뒤) 바꿀 컨테이너가 없으므로 바로 적용한다 — 다음 승인이 이 해시로 계정을 만든다.
      *
-     * <p>대상과 시도 번호를 먼저 커밋한 뒤 클러스터별로 전송한다. 부분 성공은 보존하고,
-     * 결과 불명은 같은 시도 번호로 조회한다. 모든 대상의 반영이 확인되어야 웹 비밀번호도 바꾼다.
+     * <p>대상·기존 해시·시도 번호를 먼저 커밋한 뒤 클러스터별로 전송한다. 확정 실패 시 모든 대상의
+     * 기존 비밀번호 복구를 확인해야 승인 대기로 돌아간다. 결과 불명은 새 작업을 보내지 않고 조회한다.
      */
     public PasswordResetSummaryDTO approve(Long changeRequestId, Long adminId, String adminComment) {
         Long userId = userIdOf(changeRequestId);
@@ -134,7 +132,7 @@ public class PasswordResetService {
         });
         log.info("[passwordReset] changeRequestId={} 승인: adminId={}, status={}", changeRequestId, adminId, approval.request().status());
         if (approval.decision() != null) {
-            afterApplied(approval.decision());
+            afterApplied(approval.decision(), userId);
         }
         if (approval.decision() == null) advance(changeRequestId);
         return approval.request();
@@ -162,7 +160,7 @@ public class PasswordResetService {
             if (reset.getStatus() != Status.PROCESSING) {
                 return null;
             }
-            if (!reset.getTargets().isEmpty() && !reset.getTargets().values().stream().allMatch(t -> t.succeeded())) {
+            if (reset.rollingBack() || !reset.getTargets().isEmpty() && !reset.getTargets().values().stream().allMatch(t -> t.succeeded())) {
                 return null;
             }
             apply(user, reset.hashes());
@@ -173,7 +171,7 @@ public class PasswordResetService {
             return;
         }
         log.info("[passwordReset] changeRequestId={} 적용 완료(SSH 포함)", changeRequestId);
-        afterApplied(applied);
+        afterApplied(applied, userId);
     }
 
     /**
@@ -189,8 +187,8 @@ public class PasswordResetService {
             if (reset.getStatus() != Status.PROCESSING) {
                 return Optional.empty();
             }
-            // 앞선 폴러가 계산한 실패 뒤 이미 재승인된 경우 새 시도를 되돌리지 않는다.
-            if (reset.getTargets().values().stream().anyMatch(t -> t.waiting() || "READY".equals(t.getState()))) {
+            // 신규 요청은 전체 보상 롤백이 확인된 rolledBack()만 승인 대기로 전환한다.
+            if (!reset.getTargets().isEmpty()) {
                 return Optional.empty();
             }
             reset.returnToPending();
@@ -220,21 +218,30 @@ public class PasswordResetService {
         }
     }
 
-    private record Dispatch(String cluster, Long operationId, String username, String hash) {}
-    private record Waiting(String cluster, Long operationId, Long jobId, java.time.LocalDateTime startedAt) {}
+    private static final String PASSWORD_TRANSACTION = "password-tx";
+    private record Dispatch(String cluster, Long operationId, String username, String hash, String expected, boolean rollback) {
+        @Override public String toString() { return "PasswordDispatch[cluster=" + cluster + ", operationId=" + operationId + ", rollback=" + rollback + "]"; }
+    }
+    private record Waiting(String cluster, Long operationId, Long jobId, java.time.LocalDateTime startedAt, boolean rollback) {}
 
-    /** 각각의 원격 전송 전에 대상과 시도 번호를 확정한다. 결과 불명은 재전송하지 않고 조회한다. */
+    /** All dispatch intent is committed before sending. Unknown delivery is queried, never blindly reissued. */
     public void advance(Long changeRequestId) {
         Long userId = userIdOf(changeRequestId);
-        java.util.List<Dispatch> dispatches = inTransaction(() -> {
+        List<Dispatch> dispatches = inTransaction(() -> {
             lockUser(userId);
             PasswordResetRequest reset = lockReset(changeRequestId);
-            if (reset.getStatus() != Status.PROCESSING) return java.util.List.of();
-            java.util.List<Dispatch> out = new java.util.ArrayList<>();
+            if (reset.getStatus() != Status.PROCESSING) return List.of();
+            List<Dispatch> out = new java.util.ArrayList<>();
+            boolean rollback = reset.rollingBack();
             reset.getTargets().forEach((cluster, target) -> {
-                if ("READY".equals(target.getState())) {
+                if (rollback && "READY".equals(target.getRollbackState())) {
+                    target.claimRollback();
+                    out.add(new Dispatch(cluster, target.getRollbackOperationId(), target.getUsername(),
+                            reset.getRollbackHash(), reset.getUbuntuPasswordHash(), true));
+                } else if (!rollback && "READY".equals(target.getState())) {
                     target.claim();
-                    out.add(new Dispatch(cluster, target.getOperationId(), target.getUsername(), reset.getUbuntuPasswordHash()));
+                    out.add(new Dispatch(cluster, target.getOperationId(), target.getUsername(),
+                            reset.getUbuntuPasswordHash(), reset.getRollbackHash(), false));
                 }
             });
             return out;
@@ -243,65 +250,88 @@ public class PasswordResetService {
             Long jobId;
             try {
                 jobId = jobClient.registerPasswordChange(d.cluster(),
-                        new PasswordChangeRegisterRequestDTO(d.operationId(), d.username(), d.hash()));
-            } catch (BusinessException e) {
-                if (!(e instanceof JobRegistrationUnconfirmedException)) {
-                    // 명시적 거절 또는 서버에 도달하지 않은 경우만 실패로 확정한다.
-                    updateTarget(changeRequestId, userId, d.cluster(), d.operationId(), t -> t.fail());
-                }
-                continue;
+                        new PasswordChangeRegisterRequestDTO(d.operationId(), d.username(), d.hash(), d.expected()));
             } catch (Exception e) {
-                log.warn("[passwordReset] 작업 등록 결과 확인 필요: changeRequestId={}, cluster={}", changeRequestId, d.cluster());
+                boolean rejected = e instanceof DGU_AI_LAB.admin_be.domain.requests.job.PasswordRegistrationRejectedException
+                        || JobResults.neverReachedServer(e);
+                updateTarget(changeRequestId, userId, d.cluster(), d.operationId(), d.rollback(), t -> {
+                    if (rejected) {
+                        if (d.rollback()) t.rollbackFailed(); else t.unchanged();
+                    }
+                }, !rejected || d.rollback());
                 continue;
             }
-            // 전송 후 DB 기록 실패를 등록 실패로 바꾸지 않는다. 커밋된 시도 ID로 폴러가 조회한다.
-            updateTarget(changeRequestId, userId, d.cluster(), d.operationId(), t -> t.registered(jobId));
+            updateTarget(changeRequestId, userId, d.cluster(), d.operationId(), d.rollback(), t -> {
+                if (d.rollback()) t.registeredRollback(jobId); else t.registered(jobId);
+            }, false);
         }
-        java.util.List<Waiting> waiting = inTransaction(() -> {
+        List<Waiting> waiting = inTransaction(() -> {
             lockUser(userId);
             PasswordResetRequest reset = lockReset(changeRequestId);
-            if (reset.getStatus() != Status.PROCESSING) return java.util.List.of();
-            return reset.getTargets().entrySet().stream().filter(e -> e.getValue().waiting())
-                    .map(e -> new Waiting(e.getKey(), e.getValue().getOperationId(), e.getValue().getJobId(),
-                            e.getValue().getStartedAt())).toList();
+            if (reset.getStatus() != Status.PROCESSING) return List.of();
+            List<Waiting> out = new java.util.ArrayList<>();
+            reset.getTargets().forEach((cluster, t) -> {
+                if (reset.rollingBack()) {
+                    if ("WAITING".equals(t.getRollbackState())) out.add(new Waiting(cluster,
+                            t.getRollbackOperationId(), t.getRollbackJobId(), t.getRollbackStartedAt(), true));
+                } else if (t.waiting()) out.add(new Waiting(cluster, t.getOperationId(), t.getJobId(), t.getStartedAt(), false));
+            });
+            return out;
         });
         for (Waiting w : waiting) {
             try {
-                if (DGU_AI_LAB.admin_be.domain.requests.job.JobResults.awaitingRegistration(w.jobId(), w.startedAt())) continue;
-                var result = jobClient.getResult(w.cluster(), DGU_AI_LAB.admin_be.domain.requests.job.JobResults.KIND_PASSWORD, w.operationId());
-                // UNKNOWN/none 및 다른 시도 응답은 실패·재시도의 근거가 아니다.
-                if (result == null || !JobResults.KIND_PASSWORD.equals(result.kind())
+                if (JobResults.awaitingRegistration(w.jobId(), w.startedAt())) continue;
+                var result = jobClient.getResult(w.cluster(), PASSWORD_TRANSACTION, w.operationId());
+                if (result == null || !PASSWORD_TRANSACTION.equals(result.kind())
                         || !String.valueOf(w.operationId()).equals(result.requestId())
-                        || JobResults.isFromOtherJob(w.jobId(), result)
-                        || (!JobResults.PHASE_SUCCESS.equals(result.phase()) && !JobResults.PHASE_FAIL.equals(result.phase()))) continue;
-                updateTarget(changeRequestId, userId, w.cluster(), w.operationId(), t -> {
-                    if ("SUCCESS".equals(result.phase())) t.success(); else t.fail();
-                });
+                        || result.jobId() == null || JobResults.isFromOtherJob(w.jobId(), result)
+                        || (!JobResults.PHASE_SUCCESS.equals(result.phase()) && !JobResults.PHASE_FAIL.equals(result.phase()))) {
+                    if ((result != null && JobResults.PHASE_UNKNOWN.equals(result.phase()))
+                            || (w.startedAt() != null && w.startedAt().isBefore(java.time.LocalDateTime.now().minusMinutes(30)))) {
+                        updateTarget(changeRequestId, userId, w.cluster(), w.operationId(), w.rollback(), t -> {}, true);
+                    }
+                    continue;
+                }
+                updateTarget(changeRequestId, userId, w.cluster(), w.operationId(), w.rollback(), t -> {
+                    if (w.rollback()) {
+                        if ("SUCCESS".equals(result.phase())) t.rollbackSucceeded(); else t.rollbackFailed();
+                    } else {
+                        if ("SUCCESS".equals(result.phase())) t.success(); else t.fail();
+                    }
+                }, w.rollback() && !"SUCCESS".equals(result.phase()));
             } catch (Exception e) {
-                log.warn("[passwordReset] 결과 조회 실패: changeRequestId={}, cluster={}", changeRequestId, w.cluster());
+                updateTarget(changeRequestId, userId, w.cluster(), w.operationId(), w.rollback(), t -> {}, true);
             }
         }
-        Boolean allSucceeded = inTransaction(() -> {
+        boolean complete = inTransaction(() -> {
             lockUser(userId);
             PasswordResetRequest reset = lockReset(changeRequestId);
-            if (reset.getStatus() != Status.PROCESSING || reset.getTargets().isEmpty()) return null;
-            if (reset.getTargets().values().stream().anyMatch(t -> t.waiting() || "READY".equals(t.getState()))) return null;
-            return reset.getTargets().values().stream().allMatch(t -> t.succeeded());
+            if (reset.getStatus() != Status.PROCESSING || reset.getTargets().isEmpty()) return false;
+            if (reset.rollingBack()) {
+                if (reset.getTargets().values().stream().allMatch(t -> "SUCCESS".equals(t.getRollbackState()))) reset.rolledBack();
+                return false;
+            }
+            if (reset.getTargets().values().stream().anyMatch(t -> !t.terminal())) return false;
+            if (reset.getTargets().values().stream().allMatch(t -> t.succeeded())) return true;
+            reset.beginRollback();
+            return false;
         });
-        if (Boolean.TRUE.equals(allSucceeded)) complete(changeRequestId);
-        else if (Boolean.FALSE.equals(allSucceeded)) {
-            returnToPending(changeRequestId).ifPresent(r -> notifier.jobFailed(r, "FAIL", "CLUSTER_PASSWORD_APPLY_FAILED", true));
-        }
+        // No new stage/retry/failure Slack messages. Recovery status is exposed by the admin API.
+        if (complete) complete(changeRequestId);
     }
 
-    private void updateTarget(Long changeId, Long userId, String cluster, Long operationId,
-            java.util.function.Consumer<DGU_AI_LAB.admin_be.domain.users.entity.PasswordResetTarget> update) {
+    private void updateTarget(Long changeId, Long userId, String cluster, Long operationId, boolean rollback,
+            java.util.function.Consumer<DGU_AI_LAB.admin_be.domain.users.entity.PasswordResetTarget> update, boolean recovery) {
         inTransaction(() -> {
             lockUser(userId);
             PasswordResetRequest reset = lockReset(changeId);
             var target = reset.getTargets().get(cluster);
-            if (reset.getStatus() == Status.PROCESSING && target != null && target.waiting()
-                    && java.util.Objects.equals(operationId, target.getOperationId())) update.accept(target);
+            if (reset.getStatus() == Status.PROCESSING && target != null
+                    && (rollback ? "WAITING".equals(target.getRollbackState()) : target.waiting())
+                    && java.util.Objects.equals(operationId, rollback ? target.getRollbackOperationId() : target.getOperationId())) {
+                update.accept(target);
+                if (recovery) reset.recoveryRequired();
+            }
             return null;
         });
     }
@@ -318,17 +348,17 @@ public class PasswordResetService {
     private void apply(User user, PasswordHashes hashes) {
         user.updatePassword(hashes.web());
         user.changeUbuntuPasswordHash(hashes.ubuntu());
-        // 새거나 잊은 비밀번호로 이미 들어와 있는 세션을 끊는다(리프레시 토큰 삭제).
-        tokenService.logout(user.getUserId());
+        // Redis 세션 변경은 DB commit 이후 afterApplied에서 실행한다.
     }
 
     /** 비밀번호는 이미 바뀌었으므로 뒤처리가 실패해도 적용을 실패로 돌리지 않는다. */
-    private void afterApplied(ChangeRequestDecision applied) {
+    private void afterApplied(ChangeRequestDecision applied, Long userId) {
         try {
+            tokenService.logout(userId);
             // 잊은 비밀번호로 실패를 쌓아 잠긴 사용자가 새 비밀번호로 바로 들어올 수 있게 한다.
             userLoginService.clearFailedAttempts(applied.email());
         } catch (RuntimeException e) {
-            log.warn("[passwordReset] 로그인 실패 횟수 삭제 실패", e);
+            log.warn("[passwordReset] 적용 후 세션 종료 또는 로그인 실패 횟수 삭제 실패", e);
         }
         notifier.applied(applied);
     }

@@ -18,6 +18,7 @@ class PasswordResetTargetPersistenceTest {
     void retainsIndependentAttemptsAfterReloadAndRetry() {
         var user = em.persist(User.builder().email("target-test@example.invalid").password("encoded")
                 .name("test").studentId("12345").phone("010").department("CS").ubuntuUsername("testuser").build());
+        user.changeUbuntuPasswordHash("$6$old$hash");
         user.assignUbuntuAccount("FARM", 21001L, 21001L);
         user.assignUbuntuAccount("LAB", 31001L, 31001L);
         var change = em.persist(ChangeRequest.password(user));
@@ -34,13 +35,21 @@ class PasswordResetTargetPersistenceTest {
         em.clear();
         var restored = em.find(PasswordResetRequest.class, id);
         assertThat(restored.getTargets()).containsOnlyKeys("FARM", "LAB");
-        restored.prepareTargets();
+        restored.beginRollback();
+        restored.getTargets().get("FARM").claimRollback();
+        restored.getTargets().get("FARM").registeredRollback(177L);
+        restored.recoveryRequired();
         em.flush();
         em.clear();
         restored = em.find(PasswordResetRequest.class, id);
         assertThat(restored.getTargets().get("FARM").getOperationId()).isEqualTo(operation);
         assertThat(restored.getTargets().get("FARM").getJobId()).isEqualTo(77L);
         assertThat(restored.getTargets().get("FARM").succeeded()).isTrue();
-        assertThat(restored.getTargets().get("LAB").getState()).isEqualTo("READY");
+        assertThat(restored.getTargets().get("LAB").getState()).isEqualTo("FAILED");
+        assertThat(restored.getTargets().get("FARM").getRollbackState()).isEqualTo("WAITING");
+        assertThat(restored.getTargets().get("FARM").getRollbackJobId()).isEqualTo(177L);
+        assertThat(restored.getTargets().get("FARM").getRollbackOperationId()).isNotEqualTo(operation);
+        assertThat(restored.getExecutionPhase()).isEqualTo("RECOVERY_REQUIRED");
+        assertThat(restored.getRollbackHash()).isEqualTo("$6$old$hash");
     }
 }

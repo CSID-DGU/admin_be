@@ -11,8 +11,12 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record PasswordChangeRegisterRequestDTO(
         @JsonProperty("request_id") Long requestId,
         String username,
-        @JsonProperty("passwd_hash") String passwdHash
+        @JsonProperty("passwd_hash") String passwdHash,
+        @JsonProperty("expected_hash") String expectedHash
 ) {
+    public PasswordChangeRegisterRequestDTO(Long requestId, String username, String passwdHash) {
+        this(requestId, username, passwdHash, null);
+    }
     /** 해시가 로그에 찍히지 않게 한다. */
     @Override
     public String toString() {

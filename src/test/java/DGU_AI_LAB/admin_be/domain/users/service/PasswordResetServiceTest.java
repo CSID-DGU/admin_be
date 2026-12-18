@@ -136,9 +136,16 @@ class PasswordResetServiceTest {
 
     private void answer(PasswordResetRequest reset, String cluster, String phase) {
         var target = reset.getTargets().get(cluster);
-        when(jobClient.getResult(cluster, "password", target.getOperationId())).thenReturn(
+        when(jobClient.getResult(cluster, "password-tx", target.getOperationId())).thenReturn(
             new DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO(
-                String.valueOf(target.getOperationId()), "password", target.getJobId(), phase, null, null, null));
+                String.valueOf(target.getOperationId()), "password-tx", target.getJobId() == null ? 77L : target.getJobId(), phase, null, null, null));
+    }
+
+    private void rollbackAnswer(PasswordResetRequest reset, String cluster, String phase) {
+        var t = reset.getTargets().get(cluster);
+        when(jobClient.getResult(cluster, "password-tx", t.getRollbackOperationId())).thenReturn(
+            new DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO(
+                String.valueOf(t.getRollbackOperationId()), "password-tx", t.getRollbackJobId(), phase, null, null, null));
     }
 
     @Nested
@@ -159,31 +166,111 @@ class PasswordResetServiceTest {
         }
 
         @Test
-        void partialFailureRetriesOnlyFailedClusterWithSamePassword() {
+        void partialFailureCompensatesBothClustersBeforeReturningPending() {
             withAccount();
             user.assignUbuntuAccount("LAB", 31000L, 31000L);
             var reset = pendingReset();
-            when(jobClient.registerPasswordChange(eq("FARM"), any())).thenReturn(77L);
-            when(jobClient.registerPasswordChange(eq("LAB"), any())).thenReturn(88L, 89L);
+            when(jobClient.registerPasswordChange(eq("FARM"), any())).thenReturn(77L, 177L);
+            when(jobClient.registerPasswordChange(eq("LAB"), any())).thenReturn(88L, 188L);
             service.approve(CHANGE_ID, ADMIN_ID, "확인");
-            var previousLabAttempt = reset.getTargets().get("LAB").getOperationId();
             answer(reset, "FARM", "SUCCESS");
             answer(reset, "LAB", "FAIL");
             service.advance(CHANGE_ID);
-            assertThat(reset.getStatus()).isEqualTo(Status.PENDING);
-            assertUserUnchanged();
-            assertThatThrownBy(() -> reset.replacePassword(new PasswordHashes("other", "other")))
-                    .isInstanceOf(BusinessException.class);
-            assertThatThrownBy(() -> reset.deny(admin, "취소")).isInstanceOf(BusinessException.class);
-            service.approve(CHANGE_ID, ADMIN_ID, "실패한 LAB만 재시도");
-            assertThat(reset.getTargets().get("LAB").getOperationId()).isNotEqualTo(previousLabAttempt);
-            // 늦게 들어온 앞선 폴러의 실패 정리는 새 시도를 되돌리지 않는다.
+            assertThat(reset.getExecutionPhase()).isEqualTo("ROLLING_BACK");
+            assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
             assertThat(service.returnToPending(CHANGE_ID)).isEmpty();
+            assertThatThrownBy(() -> reset.replacePassword(NEW)).isInstanceOf(BusinessException.class);
+            service.advance(CHANGE_ID);
+            verify(jobClient).registerPasswordChange(eq("FARM"), argThat(d ->
+                    d.passwdHash().equals("$6$old$hash") && d.expectedHash().equals(NEW.ubuntu())));
+            verify(jobClient).registerPasswordChange(eq("LAB"), argThat(d ->
+                    d.passwdHash().equals("$6$old$hash") && d.expectedHash().equals(NEW.ubuntu())));
+            rollbackAnswer(reset, "FARM", "SUCCESS");
+            rollbackAnswer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("ROLLED_BACK");
+            assertThat(reset.getStatus()).isEqualTo(Status.PENDING);
+            assertThat(reset.getRollbackHash()).isNull();
+            assertUserUnchanged();
+            verifyNoInteractions(notifier);
+        }
+
+        @Test
+        void failedRollbackIsRecoveryRequiredAndCannotBeReapprovedOrDenied() {
+            withAccount();
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("FARM"), any())).thenReturn(77L, 177L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "FARM", "FAIL");
+            service.advance(CHANGE_ID);
+            service.advance(CHANGE_ID);
+            rollbackAnswer(reset, "FARM", "FAIL");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
+            assertThatThrownBy(() -> service.approve(CHANGE_ID, ADMIN_ID, "중복")).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.deny(CHANGE_ID, ADMIN_ID, "취소")).isInstanceOf(BusinessException.class);
+            service.advance(CHANGE_ID);
+            verify(jobClient, times(2)).registerPasswordChange(eq("FARM"), any());
+            assertUserUnchanged();
+            verifyNoInteractions(notifier);
+        }
+
+        @Test
+        void rejectedClusterIsNotChangedAndSuccessfulPeerIsCompensated() {
+            withAccount();
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(eq("FARM"), any()))
+                    .thenThrow(new DGU_AI_LAB.admin_be.domain.requests.job.PasswordRegistrationRejectedException());
+            when(jobClient.registerPasswordChange(eq("LAB"), any())).thenReturn(88L, 188L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
             answer(reset, "LAB", "SUCCESS");
             service.advance(CHANGE_ID);
+            service.advance(CHANGE_ID);
+            rollbackAnswer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("ROLLED_BACK");
+            assertUserUnchanged();
+            verify(jobClient, times(1)).registerPasswordChange(eq("FARM"), any());
+            verifyNoInteractions(notifier);
+        }
+
+        @Test
+        void noCompensationWhileAnotherClusterMayStillBeApplying() {
+            withAccount();
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(anyString(), any())).thenReturn(77L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "FARM", "FAIL");
+            answer(reset, "LAB", "UNKNOWN");
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(reset.rollingBack()).isFalse();
+            assertUserUnchanged();
+            verify(jobClient, times(2)).registerPasswordChange(anyString(), any());
+        }
+
+        @Test
+        void doubleSuccessUpdatesWebOnlyOnceAndClearsRollbackMaterial() {
+            withAccount();
+            user.assignUbuntuAccount("LAB", 31000L, 31000L);
+            var reset = pendingReset();
+            when(jobClient.registerPasswordChange(anyString(), any())).thenReturn(77L);
+            service.approve(CHANGE_ID, ADMIN_ID, "확인");
+            answer(reset, "FARM", "SUCCESS");
+            service.advance(CHANGE_ID);
+            assertUserUnchanged();
+            answer(reset, "LAB", "SUCCESS");
+            service.advance(CHANGE_ID);
+            service.advance(CHANGE_ID);
+            assertThat(reset.getExecutionPhase()).isEqualTo("COMPLETED");
+            assertThat(reset.getRollbackHash()).isNull();
             assertThat(user.getPassword()).isEqualTo(NEW.web());
-            verify(jobClient, times(1)).registerPasswordChange(eq("FARM"), argThat(d -> d.passwdHash().equals(NEW.ubuntu())));
-            verify(jobClient, times(2)).registerPasswordChange(eq("LAB"), argThat(d -> d.passwdHash().equals(NEW.ubuntu())));
+            verify(tokenService, times(1)).logout(USER_ID);
+            verify(notifier, times(1)).applied(any());
+            verify(notifier, never()).jobFailed(any(), any(), any(), anyBoolean());
         }
 
         @Test
@@ -198,9 +285,9 @@ class PasswordResetServiceTest {
                 assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
             }
             var target = reset.getTargets().get("FARM");
-            when(jobClient.getResult("FARM", "password", target.getOperationId())).thenReturn(
+            when(jobClient.getResult("FARM", "password-tx", target.getOperationId())).thenReturn(
                 new DGU_AI_LAB.admin_be.domain.requests.dto.response.JobResultResponseDTO(
-                    String.valueOf(target.getOperationId()), "password", 999L, "SUCCESS", null, null, null));
+                    String.valueOf(target.getOperationId()), "password-tx", 999L, "SUCCESS", null, null, null));
             service.advance(CHANGE_ID);
             assertUserUnchanged();
             assertThat(target.waiting()).isTrue();
@@ -372,7 +459,7 @@ class PasswordResetServiceTest {
         }
 
         @Test
-        @DisplayName("작업 등록이 실패하면 신청은 승인 대기로 남고 아무것도 바뀌지 않는다")
+        @DisplayName("등록 예외만으로 원격 미실행을 단정하지 않고 복구 필요로 둔다")
         void registrationFailureLeavesPending() {
             withAccount();
             PasswordResetRequest reset = pendingReset();
@@ -380,8 +467,9 @@ class PasswordResetServiceTest {
                     .thenThrow(new BusinessException(ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED));
 
             service.approve(CHANGE_ID, ADMIN_ID, "확인");
-            assertThat(reset.getStatus()).isEqualTo(Status.PENDING);
-            assertThat(reset.getTargets().get("FARM").getState()).isEqualTo("FAILED");
+            assertThat(reset.getStatus()).isEqualTo(Status.PROCESSING);
+            assertThat(reset.getExecutionPhase()).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(reset.getTargets().get("FARM").getState()).isEqualTo("WAITING");
             assertThat(reset.getUbuntuPasswordHash()).isEqualTo("$6$new$hash");
             assertUserUnchanged();
             verify(transactionManager, never()).rollback(any());

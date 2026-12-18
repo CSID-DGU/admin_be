@@ -73,7 +73,15 @@ public class ConfigServerJobClient implements JobClient {
 
     @Override
     public Long registerPasswordChange(String clusterId, PasswordChangeRegisterRequestDTO body) {
-        return register(clusterId, "/operations/password", body, body.requestId(), ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED);
+        if (body.expectedHash() == null) {
+            return register(clusterId, "/operations/password", body, body.requestId(), ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED);
+        }
+        return register(clusterId, "/operations/password-tx", body, body.requestId(), (status, response) -> {
+            if (java.util.Set.of(400, 401, 403, 404, 405, 422).contains(status.value())) {
+                return new PasswordRegistrationRejectedException();
+            }
+            return registrationError(status, response, ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED);
+        }, ErrorCode.UBUNTU_PASSWORD_CHANGE_FAILED);
     }
 
     @Override
