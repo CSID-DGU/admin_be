@@ -34,13 +34,16 @@ public class HomeRetentionNotice {
     private String sentence(Request request, LocalDate endDate, String lastContainerKey) {
         String username = request.getUbuntuUsername();
         boolean otherContainerOutlives = requestRepository
-                .existsByUser_UserIdAndRequestIdNotAndStatusInAndExpiresAtGreaterThanEqual(
-                        request.getUser().getUserId(), request.getRequestId(), Status.activeStatuses(),
+                .existsByUser_UserIdAndClusterIdAndRequestIdNotAndStatusInAndExpiresAtGreaterThanEqual(
+                        request.getUser().getUserId(), request.getServerName(), request.getRequestId(), Status.activeStatuses(),
                         endDate.plusDays(1).atStartOfDay());
         if (otherContainerOutlives) {
-            return messageUtils.get("notification.home.kept", username);
+            return messageUtils.get("notification.home.kept", username, request.getServerName());
         }
-        return messageUtils.get(lastContainerKey, username,
+        if (!retentionPolicy.eligible(request.getServerName(), endDate)) {
+            return messageUtils.get("notification.home.unscheduled", username, request.getServerName());
+        }
+        return "[" + request.getServerName() + "] " + messageUtils.get(lastContainerKey, username,
                 retentionPolicy.announcedDeletionDate(endDate).toString(),
                 String.valueOf(retentionPolicy.announcedDays()));
     }

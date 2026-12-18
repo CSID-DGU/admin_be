@@ -49,10 +49,35 @@ class HomeCleanupServiceTest {
         when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(user));
         when(user.getUbuntuUsername()).thenReturn("hong");
         when(user.ubuntuUsernameOn(any())).thenReturn("hong");
-        when(user.getUbuntuUid()).thenReturn(55010L);
+        var account = mock(DGU_AI_LAB.admin_be.domain.users.entity.UbuntuAccount.class);
+        when(account.getUid()).thenReturn(55010L);
+        when(user.ubuntuAccount("FARM")).thenReturn(Optional.of(account));
         when(user.hasOpenRequest(User.PRIMARY_SERVER)).thenReturn(false);
         when(user.lastContainerEndedAt(User.PRIMARY_SERVER)).thenReturn(Optional.of(ENDED_LONG_AGO));
         when(cleanupRepository.save(any(HomeCleanup.class))).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+
+    @Test
+    void labRequiresActivationAndUsesOnlyLabAccountAndOpenRequests() {
+        var account = mock(DGU_AI_LAB.admin_be.domain.users.entity.UbuntuAccount.class);
+        when(account.getUid()).thenReturn(31001L);
+        when(user.ubuntuAccount("LAB")).thenReturn(Optional.of(account));
+        when(user.lastContainerEndedAt("LAB")).thenReturn(Optional.of(ENDED_LONG_AGO));
+        assertThat(service.begin(USER_ID, "LAB", NOW)).isEmpty();
+        var policy = new HomeRetentionPolicy();
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "labEnabled", true);
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "labEndedOnOrAfter", "2026-01-01");
+        service = new HomeCleanupService(userRepository, cleanupRepository, policy);
+        when(user.hasOpenRequest("LAB")).thenReturn(true);
+        assertThat(service.begin(USER_ID, "LAB", NOW)).isEmpty();
+        when(user.hasOpenRequest("LAB")).thenReturn(false);
+        when(user.hasOpenRequest("FARM")).thenReturn(true);
+        var target = service.begin(USER_ID, "LAB", NOW).orElseThrow();
+        assertThat(target.serverName()).isEqualTo("LAB");
+        assertThat(target.ubuntuUid()).isEqualTo(31001L);
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "labEndedOnOrAfter", "2026-10-01");
+        assertThat(service.begin(USER_ID, "LAB", NOW)).isEmpty();
     }
 
     @Test
@@ -69,7 +94,7 @@ class HomeCleanupServiceTest {
     @Test
     @DisplayName("리눅스 계정을 가진 적이 없으면 만들지 않는다")
     void beginSkipsUserWithoutAccount() {
-        when(user.getUbuntuUid()).thenReturn(null);
+        when(user.ubuntuAccount("FARM")).thenReturn(Optional.empty());
 
         assertThat(service.begin(USER_ID, NOW)).isEmpty();
         verify(cleanupRepository, never()).save(any());
@@ -104,8 +129,8 @@ class HomeCleanupServiceTest {
     @Test
     @DisplayName("같은 종료 시각으로 진행 중이거나 끝난 시도가 있으면 다시 만들지 않는다")
     void beginSkipsWhenAlreadyHandled() {
-        when(cleanupRepository.existsByUser_UserIdAndStatusInAndLastContainerEndedAtGreaterThanEqual(
-                eq(USER_ID), anyCollection(), eq(ENDED_LONG_AGO))).thenReturn(true);
+        when(cleanupRepository.existsByUser_UserIdAndServerNameAndStatusInAndLastContainerEndedAtGreaterThanEqual(
+                eq(USER_ID), eq("FARM"), anyCollection(), eq(ENDED_LONG_AGO))).thenReturn(true);
 
         assertThat(service.begin(USER_ID, NOW)).isEmpty();
         verify(cleanupRepository, never()).save(any());

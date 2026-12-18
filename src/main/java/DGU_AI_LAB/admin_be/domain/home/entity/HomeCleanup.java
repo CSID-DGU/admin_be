@@ -45,6 +45,9 @@ public class HomeCleanup extends BaseTimeEntity {
     @Column(name = "ubuntu_username", nullable = false, length = 100)
     private String ubuntuUsername;
 
+    @Column(name = "server_name", nullable = false, length = 16)
+    private String serverName = "FARM";
+
     /** 지워도 되는 홈인지 config-server가 확인하는 값. 홈 소유자가 이 번호가 아니면 지우지 않는다. */
     @Column(name = "ubuntu_uid", nullable = false)
     private Long ubuntuUid;
@@ -64,15 +67,20 @@ public class HomeCleanup extends BaseTimeEntity {
     @Column(name = "size_bytes")
     private Long sizeBytes;
 
-    private HomeCleanup(User user, LocalDateTime lastContainerEndedAt) {
+    private HomeCleanup(User user, String serverName, LocalDateTime lastContainerEndedAt) {
         this.user = user;
-        this.ubuntuUsername = user.ubuntuUsernameOn(User.PRIMARY_SERVER);
-        this.ubuntuUid = user.getUbuntuUid();
+        this.serverName = DGU_AI_LAB.admin_be.global.cluster.ClusterId.canonical(serverName);
+        this.ubuntuUsername = user.ubuntuUsernameOn(this.serverName);
+        this.ubuntuUid = user.ubuntuAccount(this.serverName).orElseThrow().getUid();
         this.lastContainerEndedAt = lastContainerEndedAt;
     }
 
     public static HomeCleanup start(User user, LocalDateTime lastContainerEndedAt) {
-        return new HomeCleanup(user, lastContainerEndedAt);
+        return start(user, User.PRIMARY_SERVER, lastContainerEndedAt);
+    }
+
+    public static HomeCleanup start(User user, String serverName, LocalDateTime endedAt) {
+        return new HomeCleanup(user, serverName, endedAt);
     }
 
     public void registered(Long jobId) {

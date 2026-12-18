@@ -38,20 +38,23 @@ public class HomeCleanupScheduler {
     @Scheduled(cron = "${home-retention.cleanup-cron:0 30 9 * * ?}", zone = "Asia/Seoul")
     public void runHomeCleanup() {
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
-        for (User user : userRepository.findHomeCleanupCandidates(
-                retentionPolicy.deletableEndedBefore(now), Status.openStatuses(), User.PRIMARY_SERVER)) {
-            try {
-                // 사용자별 독립 트랜잭션 — 한 사용자의 실패가 나머지를 막지 않게 한다.
-                homeCleanupService.begin(user.getUserId(), now).ifPresent(this::register);
-            } catch (Exception e) {
-                log.error("[homeCleanup] 홈 삭제 등록 중 오류: userId={}", user.getUserId(), e);
+        for (String cluster : retentionPolicy.enabledClusters()) {
+            for (User user : userRepository.findHomeCleanupCandidates(
+                    retentionPolicy.deletableEndedBefore(now), Status.openStatuses(), cluster)) {
+                try {
+                    // 사용자별 독립 트랜잭션 — 한 사용자의 실패가 나머지를 막지 않게 한다.
+                    homeCleanupService.begin(user.getUserId(), cluster, now).ifPresent(this::register);
+                } catch (Exception e) {
+                    log.error("[homeCleanup] 홈 삭제 등록 중 오류: userId={}", user.getUserId(), e);
+                }
             }
         }
+
     }
 
     private void register(HomeCleanupService.Target target) {
         try {
-            Long jobId = jobClient.registerHomeDelete(User.PRIMARY_SERVER, new HomeDeleteRegisterRequestDTO(
+            Long jobId = jobClient.registerHomeDelete(target.serverName(), new HomeDeleteRegisterRequestDTO(
                     target.cleanupId(), target.ubuntuUsername(), target.ubuntuUid()));
             homeCleanupService.recordJob(target.cleanupId(), jobId);
             log.info("[homeCleanup] 홈 삭제 작업 등록: cleanupId={}, username={}, jobId={}",

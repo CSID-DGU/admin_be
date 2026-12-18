@@ -57,7 +57,7 @@ public class HomeCleanupJobPoller extends OperationJobPoller<HomeCleanup> {
 
     @Override
     protected String clusterId(HomeCleanup cleanup) {
-        return User.PRIMARY_SERVER;
+        return cleanup.getServerName();
     }
 
     @Override

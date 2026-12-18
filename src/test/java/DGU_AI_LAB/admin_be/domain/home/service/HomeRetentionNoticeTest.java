@@ -45,14 +45,15 @@ class HomeRetentionNoticeTest {
         when(request.getUser()).thenReturn(user);
         when(request.getRequestId()).thenReturn(REQUEST_ID);
         when(request.getUbuntuUsername()).thenReturn("hong");
+        when(request.getServerName()).thenReturn("FARM");
         when(request.getExpiresAt()).thenReturn(EXPIRES_AT);
-        when(messageUtils.get("notification.home.kept", "hong")).thenReturn("유지");
+        when(messageUtils.get("notification.home.kept", "hong", "FARM")).thenReturn("유지");
     }
 
     /** 그 날짜 다음 날 0시 이후까지 이어지는 다른 컨테이너가 있는지에 대한 답을 정한다. */
     private void otherContainerOutlives(LocalDate endDate, boolean outlives) {
-        when(requestRepository.existsByUser_UserIdAndRequestIdNotAndStatusInAndExpiresAtGreaterThanEqual(
-                USER_ID, REQUEST_ID, Status.activeStatuses(), endDate.plusDays(1).atStartOfDay()))
+        when(requestRepository.existsByUser_UserIdAndClusterIdAndRequestIdNotAndStatusInAndExpiresAtGreaterThanEqual(
+                USER_ID, "FARM", REQUEST_ID, Status.activeStatuses(), endDate.plusDays(1).atStartOfDay()))
                 .thenReturn(outlives);
     }
 
@@ -62,7 +63,7 @@ class HomeRetentionNoticeTest {
         otherContainerOutlives(EXPIRES_AT.toLocalDate(), false);
         when(messageUtils.get("notification.home.before-expiry.last", "hong", "2026-12-10", "30")).thenReturn("삭제 예정");
 
-        assertThat(notice.beforeExpiry(request)).isEqualTo("삭제 예정");
+        assertThat(notice.beforeExpiry(request)).isEqualTo("[FARM] 삭제 예정");
     }
 
     @Test
@@ -80,7 +81,7 @@ class HomeRetentionNoticeTest {
         otherContainerOutlives(endedOn, false);
         when(messageUtils.get("notification.home.after-end.last", "hong", "2026-11-05", "30")).thenReturn("삭제 예정");
 
-        assertThat(notice.afterEnd(request, endedOn)).isEqualTo("삭제 예정");
+        assertThat(notice.afterEnd(request, endedOn)).isEqualTo("[FARM] 삭제 예정");
     }
 
     @Test

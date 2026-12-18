@@ -51,6 +51,7 @@ class HomeCleanupJobPollerTest {
     private void processing(Long jobId, LocalDateTime updatedAt) {
         HomeCleanup cleanup = mock(HomeCleanup.class);
         when(cleanup.getHomeCleanupId()).thenReturn(CLEANUP_ID);
+        when(cleanup.getServerName()).thenReturn("FARM");
         when(cleanup.getJobId()).thenReturn(jobId);
         when(cleanup.getUpdatedAt()).thenReturn(updatedAt);
         when(cleanupRepository.findAllByStatus(HomeCleanupStatus.PROCESSING)).thenReturn(List.of(cleanup));

@@ -16,7 +16,7 @@ public class HomeCleanupNotifier {
 
     public void deleted(HomeCleanupService.Target target) {
         alarmService.recordLog("notification.admin.home-cleanup.success",
-                target.ubuntuUsername(), target.lastContainerEndedAt().toLocalDate().toString(),
+                "[" + target.serverName() + "] " + target.ubuntuUsername(), target.lastContainerEndedAt().toLocalDate().toString(),
                 freed(target.sizeBytes()));
     }
 
@@ -30,6 +30,6 @@ public class HomeCleanupNotifier {
 
     public void failed(HomeCleanupService.Target target, String failureCode) {
         alarmService.alertNeedsAction("notification.admin.home-cleanup.fail",
-                target.ubuntuUsername(), target.cleanupId(), failureCode);
+                "[" + target.serverName() + "] " + target.ubuntuUsername(), target.cleanupId(), failureCode);
     }
 }

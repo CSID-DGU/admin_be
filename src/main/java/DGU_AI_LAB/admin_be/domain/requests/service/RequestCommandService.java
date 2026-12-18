@@ -330,7 +330,7 @@ public class RequestCommandService {
 
         // 홈 삭제 시도도 User 행을 잠그고 만들어지므로(HomeCleanupService.begin), 여기서 진행 중이 아니면
         // 이 신청이 커밋된 뒤에는 삭제가 시작되지 않는다.
-        if (homeCleanupService.isDeleting(userId)) {
+        if (homeCleanupService.isDeleting(userId, rg.getServerName())) {
             throw new BusinessException(ErrorCode.HOME_CLEANUP_IN_PROGRESS);
         }
 
