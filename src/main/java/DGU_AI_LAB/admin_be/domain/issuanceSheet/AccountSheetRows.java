@@ -67,14 +67,21 @@ final class AccountSheetRows {
                 text(user.getRole()),
                 Boolean.TRUE.equals(user.getIsActive()) ? "Y" : "N",
                 text(user.getUbuntuUsername()),
-                text(user.getUbuntuUid()),
-                text(user.getUbuntuGid()),
-                text(user.getUbuntuAccountStatus()),
-                user.getUserGroups().stream().map(g -> g.getGroup().getGroupName())
+                accountValues(user, a -> text(a.getUid())),
+                accountValues(user, a -> text(a.getGid())),
+                accountValues(user, a -> a.getStatus().name()),
+                user.getUserGroups().stream().map(g -> g.getGroup().getServerName() + ":" + g.getGroup().getGroupName())
                         .sorted().collect(Collectors.joining(", ")),
                 String.valueOf(countByUser.getOrDefault(user.getUserId(), 0)),
                 time(user.getCreatedAt()))));
         return rows;
+    }
+
+    private static String accountValues(User user,
+            java.util.function.Function<DGU_AI_LAB.admin_be.domain.users.entity.UbuntuAccount, String> value) {
+        return user.getUbuntuAccounts().stream()
+                .sorted(java.util.Comparator.comparing(DGU_AI_LAB.admin_be.domain.users.entity.UbuntuAccount::getServerName))
+                .map(a -> a.getServerName() + ":" + value.apply(a)).collect(Collectors.joining(", "));
     }
 
     /**

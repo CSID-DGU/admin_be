@@ -32,8 +32,11 @@ public record UserSummaryDTO(
         @Schema(description = "계정 생성 일시", example = "2026-01-09T15:25:28")
         LocalDateTime createdAt,
         @Schema(description = "계정 수정 일시", example = "2026-01-09T15:25:28")
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        java.util.List<Account> accounts
 ) {
+    public record Account(String serverName, String username, Long uid, Long gid, String status) {}
+
     public static UserSummaryDTO fromEntity(User user) {
         return UserSummaryDTO.builder()
                 .userId(user.getUserId())
@@ -47,6 +50,9 @@ public record UserSummaryDTO(
                 .ubuntuAccountStatus(user.getUbuntuAccountStatus().name())
                 .ubuntuUsername(user.getUbuntuUsername())
                 .createdAt(user.getCreatedAt())
+                .accounts(user.getUbuntuAccounts().stream()
+                        .sorted(java.util.Comparator.comparing(DGU_AI_LAB.admin_be.domain.users.entity.UbuntuAccount::getServerName))
+                        .map(a -> new Account(a.getServerName(), a.getUsername(), a.getUid(), a.getGid(), a.getStatus().name())).toList())
                 .updatedAt(user.getUpdatedAt())
                 .build();
     }

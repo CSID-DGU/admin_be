@@ -45,6 +45,19 @@ class AccountSheetRowsTest {
         assertThat(rows.toString()).doesNotContain("secret-hash");
     }
 
+
+    @Test
+    void labAccountAppearsInSheetAndSummaryWithoutFarmAccount() {
+        User alice = user(1, "alice");
+        alice.assignUbuntuAccount("LAB", 31001L, 31002L);
+        var row = AccountSheetRows.users(List.of(alice), List.of()).get(1);
+        assertThat(row).contains("LAB:31001", "LAB:31002", "LAB:ACTIVE");
+        var summary = DGU_AI_LAB.admin_be.domain.users.dto.response.UserSummaryDTO.fromEntity(alice);
+        assertThat(summary.accounts()).hasSize(1);
+        assertThat(summary.accounts().get(0).serverName()).isEqualTo("LAB");
+        assertThat(summary.accounts().get(0).uid()).isEqualTo(31001L);
+    }
+
     private static final AccountSheetRows.Messages MESSAGES =
             (code, args) -> code + java.util.Arrays.toString(args);
 
