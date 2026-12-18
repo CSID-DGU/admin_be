@@ -101,6 +101,7 @@ public class AdminUserService {
                 log.warn("[{}] userId={} 승인/마이그레이션 진행 중인 요청이 있어 정리를 거부합니다.", logPrefix, userId);
                 throw new ConflictException(ErrorCode.REQUEST_MIGRATION_IN_PROGRESS);
             }
+            passwordResetService.requireSettledForAccountMutation(userId);
             if (managed.beginUbuntuAccountReleaseOnAllServers()) {
                 // 이전 회수 주기나 실패한 시도의 계정 회수 작업 번호를 비워 모든 노드를 새로 등록하게 한다.
                 current.stream()

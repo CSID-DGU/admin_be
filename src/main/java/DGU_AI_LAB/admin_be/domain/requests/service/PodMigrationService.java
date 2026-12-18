@@ -60,6 +60,8 @@ public class PodMigrationService {
     static final String CONTAINER_LEFT_PAUSED = "IMAGE_LEFT_PAUSED";
 
     private final RequestRepository requestRepository;
+    private final DGU_AI_LAB.admin_be.domain.users.repository.UserRepository userRepository;
+    private final DGU_AI_LAB.admin_be.domain.users.service.PasswordResetService passwordResetService;
     private final SuspensionGuard suspensionGuard;
     private final PodExternalPortRepository podExternalPortRepository;
     private final NodeRepository nodeRepository;
@@ -188,6 +190,9 @@ public class PodMigrationService {
             Request req = requestRepository.findByIdForUpdate(requestId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
             authorize.accept(req);
+            userRepository.findByIdForUpdate(req.getUser().getUserId())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+            passwordResetService.requireSettledForAccountMutation(req.getUser().getUserId());
             req.beginMigration();
             admit.accept(req);
             // 이용 정지 중인 사용자의 새 Pod 는 접속 포트를 막힌 채로 만든다(관리자가 옮기거나 다시 만드는 경우).

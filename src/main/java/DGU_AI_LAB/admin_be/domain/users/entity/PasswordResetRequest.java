@@ -42,7 +42,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class PasswordResetRequest extends BaseTimeEntity {
 
-    /** config-server 작업 기록의 키로 쓴다(password-reset-번호). 관리자·사용자에게 보이는 번호는 변경 요청 번호다. */
+    /** 재설정 신청의 ID. 신규 원격 작업은 targets의 시도 ID를 사용한다. */
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "password_reset_request_id")
@@ -63,9 +63,32 @@ public class PasswordResetRequest extends BaseTimeEntity {
     @Column(name = "ubuntu_password_hash")
     private String ubuntuPasswordHash;
 
-    /** 컨테이너에 반영하는 작업의 번호. 같은 신청을 다시 승인하면 새 작업이라, 어느 작업의 결과인지 이 번호로 가린다. */
+    /** 구버전 단일 FARM 작업 번호. V31 이관 이후 신규 작업 번호는 targets에 기록한다. */
     @Column(name = "job_id")
     private Long jobId;
+
+    @jakarta.persistence.ElementCollection(fetch = FetchType.EAGER)
+    @jakarta.persistence.CollectionTable(name = "password_reset_targets",
+            joinColumns = @JoinColumn(name = "password_reset_request_id"))
+    @jakarta.persistence.MapKeyColumn(name = "server_name", length = 16)
+    private java.util.Map<String, PasswordResetTarget> targets = new java.util.TreeMap<>();
+
+    public void prepareTargets() {
+        if (targets.isEmpty()) {
+            user.getUbuntuAccounts().stream().filter(UbuntuAccount::isActive)
+                    .forEach(a -> targets.put(a.getServerName(), new PasswordResetTarget(a.getUsername())));
+        } else {
+            targets.values().forEach(PasswordResetTarget::retry);
+        }
+    }
+
+    public boolean hasAttemptedTargets() { return !targets.isEmpty(); }
+
+    private void requireNoAttemptedTargets() {
+        if (hasAttemptedTargets()) throw new BusinessException(
+                "서버 반영을 시작한 비밀번호는 변경하거나 거절할 수 없습니다. 같은 비밀번호로 재승인해 완료해 주세요.",
+                ErrorCode.PASSWORD_RESET_IN_PROGRESS);
+    }
 
     private PasswordResetRequest(ChangeRequest changeRequest, User user, PasswordHashes hashes) {
         this.changeRequest = changeRequest;
@@ -85,6 +108,7 @@ public class PasswordResetRequest extends BaseTimeEntity {
     /** 승인 전이면 새 비밀번호를 다시 정할 수 있다. 사용자가 신청을 다시 낸 경우다. */
     public void replacePassword(PasswordHashes hashes) {
         ensurePending();
+        requireNoAttemptedTargets();
         this.passwordHash = hashes.web();
         this.ubuntuPasswordHash = hashes.ubuntu();
     }
@@ -117,6 +141,7 @@ public class PasswordResetRequest extends BaseTimeEntity {
 
     public void deny(User admin, String adminComment) {
         ensurePending();
+        requireNoAttemptedTargets();
         changeRequest.deny(admin, adminComment);
         clearPassword();
     }
@@ -124,6 +149,7 @@ public class PasswordResetRequest extends BaseTimeEntity {
     /** 신청자가 비활성화·탈퇴돼 검토 없이 닫는다. */
     public void closeWithoutReview() {
         ensurePending();
+        requireNoAttemptedTargets();
         changeRequest.closeWithoutReview();
         clearPassword();
     }

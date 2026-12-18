@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 /**
  * 로그인 비밀번호 교체 작업 등록 본문. 계정 원장·계정 Secret·떠 있는 컨테이너의 해시를 함께 바꾼다.
  *
- * @param requestId  비밀번호 재설정 신청 번호. 결과도 이 번호로 조회한다
+ * @param requestId  클러스터별 비밀번호 반영 시도 번호. 결과도 이 번호로 조회한다
  * @param passwdHash SHA-512 crypt 해시. 평문은 보내지 않는다
  */
 public record PasswordChangeRegisterRequestDTO(
