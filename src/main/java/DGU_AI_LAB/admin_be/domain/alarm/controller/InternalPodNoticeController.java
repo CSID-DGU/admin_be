@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import DGU_AI_LAB.admin_be.global.auth.InternalTokenFilter;
 
 import java.util.Map;
 
@@ -34,10 +36,11 @@ public class InternalPodNoticeController {
     @ApiResponse(responseCode = "404", description = "신청이 없음")
     @PostMapping("/requests/{requestId}/notices/disk-usage")
     public ResponseEntity<SuccessResponse<?>> notifyDiskUsage(
+            @RequestAttribute(InternalTokenFilter.VERIFIED_CLUSTER_ATTRIBUTE) String clusterId,
             @PathVariable Long requestId,
             @RequestBody @Valid PodDiskUsageNoticeDTO dto
     ) {
-        boolean sent = podDiskUsageNoticeService.notifyDiskUsage(requestId, dto);
+        boolean sent = podDiskUsageNoticeService.notifyDiskUsage(clusterId, requestId, dto);
         return SuccessResponse.ok(Map.of("sent", sent));
     }
 }

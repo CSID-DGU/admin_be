@@ -33,23 +33,23 @@ class InternalPodNoticeControllerTest extends WebMvcTestSupport {
 
     @Test
     void 유효한_요청이면_서비스를_부르고_발송_여부를_돌려준다() throws Exception {
-        when(service.notifyDiskUsage(eq(24L), any())).thenReturn(true);
-        mockMvc.perform(post(URL).contentType(MediaType.APPLICATION_JSON).content("""
+        when(service.notifyDiskUsage(eq("LAB"), eq(24L), any())).thenReturn(true);
+        mockMvc.perform(post(URL).requestAttr(DGU_AI_LAB.admin_be.global.auth.InternalTokenFilter.VERIFIED_CLUSTER_ATTRIBUTE, "LAB").contentType(MediaType.APPLICATION_JSON).content("""
                         {"level":"CRITICAL","usedBytes":46,"limitBytes":50,
                          "topDirs":[{"path":"/var/tmp/x","bytes":40}]}"""))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.sent").value(true));
-        verify(service).notifyDiskUsage(eq(24L), any(PodDiskUsageNoticeDTO.class));
+        verify(service).notifyDiskUsage(eq("LAB"), eq(24L), any(PodDiskUsageNoticeDTO.class));
     }
 
     @Test
     void 단계가_틀리거나_한도가_0이면_400() throws Exception {
-        mockMvc.perform(post(URL).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post(URL).requestAttr(DGU_AI_LAB.admin_be.global.auth.InternalTokenFilter.VERIFIED_CLUSTER_ATTRIBUTE, "LAB").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"level\":\"HIGH\",\"usedBytes\":1,\"limitBytes\":2}"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(post(URL).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post(URL).requestAttr(DGU_AI_LAB.admin_be.global.auth.InternalTokenFilter.VERIFIED_CLUSTER_ATTRIBUTE, "LAB").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"level\":\"WARNING\",\"usedBytes\":1,\"limitBytes\":0}"))
                 .andExpect(status().isBadRequest());
-        verify(service, never()).notifyDiskUsage(any(), any());
+        verify(service, never()).notifyDiskUsage(any(), any(), any());
     }
 }

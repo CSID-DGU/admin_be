@@ -64,7 +64,7 @@ class PodDiskUsageNoticeServiceTest {
         PodDiskUsageNoticeDTO notice = new PodDiskUsageNoticeDTO(Level.WARNING, 36 * GIB, 50 * GIB,
                 List.of(new DirUsage("/var/tmp/openresearch", 15 * GIB), new DirUsage("/tmp", GIB / 2)));
 
-        assertThat(service.notifyDiskUsage(24L, notice)).isTrue();
+        assertThat(service.notifyDiskUsage("LAB", 24L, notice)).isTrue();
 
         ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
@@ -79,7 +79,7 @@ class PodDiskUsageNoticeServiceTest {
     @Test
     void 긴급_단계는_제목과_첫_문장이_다르다() {
         request(Status.FULFILLED);
-        service.notifyDiskUsage(24L, new PodDiskUsageNoticeDTO(Level.CRITICAL, 46 * GIB, 50 * GIB, null));
+        service.notifyDiskUsage("LAB", 24L, new PodDiskUsageNoticeDTO(Level.CRITICAL, 46 * GIB, 50 * GIB, null));
 
         ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
@@ -91,15 +91,23 @@ class PodDiskUsageNoticeServiceTest {
     @Test
     void 끝난_신청에는_보내지_않는다() {
         request(Status.DENIED);
-        assertThat(service.notifyDiskUsage(24L,
+        assertThat(service.notifyDiskUsage("LAB", 24L,
                 new PodDiskUsageNoticeDTO(Level.WARNING, 36 * GIB, 50 * GIB, List.of()))).isFalse();
+        verify(alarmService, never()).notifyUser(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void 다른_클러스터_신청에는_발송하지_않는다() {
+        request(Status.FULFILLED);
+        assertThatThrownBy(() -> service.notifyDiskUsage("FARM", 24L,
+                new PodDiskUsageNoticeDTO(Level.WARNING, 1L, 2L, null))).isInstanceOf(BusinessException.class);
         verify(alarmService, never()).notifyUser(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
     void 없는_신청이면_예외() {
         when(requestRepository.findById(99L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.notifyDiskUsage(99L,
+        assertThatThrownBy(() -> service.notifyDiskUsage("LAB", 99L,
                 new PodDiskUsageNoticeDTO(Level.WARNING, 1L, 2L, null))).isInstanceOf(BusinessException.class);
     }
 }
