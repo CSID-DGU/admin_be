@@ -183,12 +183,11 @@ class PodControllerTest extends WebMvcTestSupport {
         }
 
         @Test
-        @DisplayName("고아 Pod 삭제를 FARM으로 위임한다")
-        void deleteDelegatesToFarm() throws Exception {
+        @DisplayName("클러스터 없는 고아 Pod 삭제는 거절한다")
+        void deleteRequiresCluster() throws Exception {
             mockMvc.perform(delete("/api/admin/pods/farm-pod"))
-                    .andExpect(status().isOk());
-
-            verify(podService).deleteOrphanPod("FARM", "farm-pod");
+                    .andExpect(status().isBadRequest());
+            org.mockito.Mockito.verifyNoInteractions(podService);
         }
     }
 }
