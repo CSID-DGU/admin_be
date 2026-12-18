@@ -119,8 +119,8 @@ class GroupServiceTest {
         when(groupRepository.existsByServerNameAndGroupName("FARM", "taken")).thenReturn(true);
         when(userRepository.existsByUbuntuUsername("bob")).thenReturn(true);
         when(reservedLinuxNames.contains("video")).thenReturn(true);
-        when(operationRepository.existsByKindAndGroupNameAndStatus(
-                GroupOperationKind.CREATE, "making", GroupOperationStatus.PROCESSING)).thenReturn(true);
+        when(operationRepository.existsByServerNameAndKindAndGroupNameAndStatus(
+                "FARM", GroupOperationKind.CREATE, "making", GroupOperationStatus.PROCESSING)).thenReturn(true);
 
         assertRejected("taken", ErrorCode.DUPLICATE_GROUP_NAME);
         assertRejected("bob", ErrorCode.GROUP_NAME_CONFLICTS_USER);

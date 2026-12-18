@@ -63,11 +63,10 @@ public class GroupService {
     @Transactional
     public GroupResponseDTO createGroup(CreateGroupRequestDTO dto, Long userId) {
         String name = dto.groupName();
-        // 프런트·백엔드 롤링 배포 사이의 이전 FARM 전용 요청은 serverName 이 없다.
-        // 그 요청만 FARM 으로 해석하고, 새 프런트는 FARM/LAB 을 항상 명시한다.
-        String serverName = dto.serverName() == null
-                ? "FARM"
-                : dto.serverName().toUpperCase(java.util.Locale.ROOT);
+        if (dto.serverName() == null || dto.serverName().isBlank()) {
+            throw new BusinessException("그룹을 만들 클러스터를 지정해야 합니다.", ErrorCode.INVALID_INPUT_VALUE);
+        }
+        String serverName = DGU_AI_LAB.admin_be.global.cluster.ClusterId.canonical(dto.serverName());
         if (groupRepository.existsByServerNameAndGroupName(serverName, name)) {
             throw new BusinessException(ErrorCode.DUPLICATE_GROUP_NAME);
         }
@@ -80,8 +79,8 @@ public class GroupService {
             throw new BusinessException(ErrorCode.RESERVED_GROUP_NAME);
         }
         // 이 변경 전에 등록된 생성 작업이 아직 돌고 있으면, 끝날 때 같은 이름의 그룹을 저장한다.
-        if (operationRepository.existsByKindAndGroupNameAndStatus(
-                GroupOperationKind.CREATE, name, GroupOperationStatus.PROCESSING)) {
+        if (operationRepository.existsByServerNameAndKindAndGroupNameAndStatus(
+                serverName, GroupOperationKind.CREATE, name, GroupOperationStatus.PROCESSING)) {
             throw new BusinessException(ErrorCode.GROUP_OPERATION_IN_PROGRESS);
         }
         Group group;
