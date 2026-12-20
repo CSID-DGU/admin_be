@@ -29,7 +29,7 @@ public record MyInfoResponseDTO(
         boolean hasUbuntuPassword,
         @Schema(description = "계정 활성화 여부", example = "true")
         Boolean isActive,
-        @Schema(description = "사용자 권한", example = "USER", allowableValues = {"USER", "ADMIN"})
+        @Schema(description = "사용자 권한", example = "USER", allowableValues = {"USER", "LAB_ADMIN", "ADMIN"})
         Role role,
         @Schema(description = "졸업 예정일 — null이면 아직 입력하지 않은 사용자(화면이 입력을 받는다)", example = "2027-02-26")
         LocalDate expectedGraduationDate,

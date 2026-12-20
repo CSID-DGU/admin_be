@@ -84,7 +84,7 @@ public interface AdminUserApi {
 
     @Operation(
             summary = "사용자 권한 변경",
-            description = "사용자의 권한(ADMIN/USER)을 변경한다."
+            description = "사용자의 등급을 변경한다. ADMIN(서버 관리자), LAB_ADMIN(LAB 관리자, 권한은 USER와 같음), USER(사용자)."
     )
     @ApiResponse(responseCode = "200", description = "성공")
     @ApiResponse(responseCode = "404", description = "사용자를 찾을 수 없음")

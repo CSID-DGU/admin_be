@@ -689,6 +689,30 @@ class AdminUserServiceTest {
         }
 
         @Test
+        @DisplayName("USER를 LAB_ADMIN으로 변경한다")
+        void changeUserRole_userToLabAdmin_success() {
+            when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
+
+            UserSummaryDTO result = adminUserService.changeUserRole(1L, Role.LAB_ADMIN);
+
+            assertThat(mockUser.getRole()).isEqualTo(Role.LAB_ADMIN);
+            assertThat(result.role()).isEqualTo("LAB_ADMIN");
+        }
+
+        @Test
+        @DisplayName("마지막 활성 관리자는 LAB_ADMIN으로도 내릴 수 없다")
+        void changeUserRole_rejectsLastActiveAdminToLabAdmin() {
+            mockUser.changeRole(Role.ADMIN);
+            when(userRepository.findById(1L)).thenReturn(Optional.of(mockUser));
+            when(userRepository.lockActiveUsersByRole(Role.ADMIN)).thenReturn(List.of(mockUser));
+
+            assertThatThrownBy(() -> adminUserService.changeUserRole(1L, Role.LAB_ADMIN))
+                    .isInstanceOf(ConflictException.class)
+                    .hasMessageContaining(ErrorCode.LAST_ACTIVE_ADMIN.getMessage());
+            assertThat(mockUser.getRole()).isEqualTo(Role.ADMIN);
+        }
+
+        @Test
         @DisplayName("존재하지 않는 유저면 EntityNotFoundException을 던진다")
         void changeUserRole_throwsWhenUserNotFound() {
             when(userRepository.findById(99L)).thenReturn(Optional.empty());

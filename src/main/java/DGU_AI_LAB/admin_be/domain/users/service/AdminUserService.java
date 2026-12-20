@@ -321,7 +321,7 @@ public class AdminUserService {
     }
 
     /**
-     * 유저 권한 변경 (ADMIN <-> USER)
+     * 유저 등급 변경 (ADMIN, LAB_ADMIN, USER)
      */
     @Transactional
     public UserSummaryDTO changeUserRole(Long userId, Role newRole) {
