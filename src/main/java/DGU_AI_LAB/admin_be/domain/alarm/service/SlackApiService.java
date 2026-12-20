@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 실제 Slack API와 통신하는 transport 담당입니다.
@@ -119,6 +120,11 @@ public class SlackApiService {
     // =========================================================================
     // 2. DM 전송
     // =========================================================================
+
+    /** 태그할 때 쓸 회원 ID. DM을 보낼 사람을 찾을 때와 같은 규칙으로 찾는다. 회원 목록을 받지 못하면 예외를 낸다. */
+    public Optional<String> findUserId(String username, Collection<String> emails) {
+        return Optional.ofNullable(getSlackUserId(username, emails));
+    }
 
     /** emails: 받는 사람의 것으로 아는 이메일. 그중 하나로 Slack에 가입한 같은 이름의 회원에게 보낸다. */
     public void sendDM(String username, Collection<String> emails, String message) {

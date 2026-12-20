@@ -20,7 +20,8 @@ class RequestChannelNotifierTestPodTest {
     private final ServerProfileRegistry servers = mock(ServerProfileRegistry.class);
     private final SlackNotificationQueue queue = mock(SlackNotificationQueue.class);
     private final NotificationChannels channels = mock(NotificationChannels.class);
-    private final RequestChannelNotifier notifier = new RequestChannelNotifier(messages, servers, queue, channels);
+    private final RequestChannelNotifier notifier = new RequestChannelNotifier(messages, servers, queue, channels,
+            mock(LabAdminMentions.class));
 
     private Request request(boolean test) {
         Request r = mock(Request.class);

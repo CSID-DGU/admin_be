@@ -52,6 +52,7 @@ public class RequestChannelNotifier {
     private final ServerProfileRegistry serverProfileRegistry;
     private final SlackNotificationQueue queue;
     private final NotificationChannels channels;
+    private final LabAdminMentions labAdminMentions;
 
     /**
      * 신청이 들어오면 서버별 관리 교수님 채널에 승인 판단에 필요한 정보를 전부 담아 보낸다.
@@ -98,7 +99,10 @@ public class RequestChannelNotifier {
                 formatTeamInfo(request),                                   // {19}
                 RECEIVED_AT_FORMAT.format(receivedAt));                    // {20}
 
-        enqueueRequestChannel(message, requestChannel(request, serverName), null, request.getRequestId(), null);
+        // 시험 신청은 관리자 알림 채널로 가므로 LAB 관리자를 부르지 않는다.
+        boolean real = !request.isTest() && !isTestAccount(user.getEmail());
+        enqueueRequestChannel(real ? labAdminMentions.addTo(message, serverName) : message,
+                requestChannel(request, serverName), null, request.getRequestId(), null);
     }
 
     /**
@@ -209,6 +213,10 @@ public class RequestChannelNotifier {
                     notice.change(),                                           // {9}
                     notice.reason() == null ? "없음" : SlackText.quote(notice.reason())); // {10}
 
+            // 승인을 기다리는 기간 연장만 LAB 관리자를 부른다. 나머지 종류는 관리자 알림 채널로 간다.
+            if (notice.changeType() == ChangeType.EXPIRES_AT && !isTestAccount(notice.email())) {
+                message = labAdminMentions.addTo(message, notice.serverName());
+            }
             enqueueRequestChannel(message, changeRequestChannel(notice.changeType(), notice.email(), notice.serverName()),
                     null, null, notice.changeRequestId());
         });
