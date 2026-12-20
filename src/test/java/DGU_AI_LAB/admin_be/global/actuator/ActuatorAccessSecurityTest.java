@@ -50,6 +50,13 @@ class ActuatorAccessSecurityTest {
     }
 
     @Test
+    @DisplayName("LAB 관리자는 사용자와 권한이 같아 /actuator/metrics와 관리자 API를 쓸 수 없다(403)")
+    void adminPaths_labAdmin_returns403() throws Exception {
+        mockMvc.perform(metricsAs(Role.LAB_ADMIN)).andExpect(status().isForbidden());
+        mockMvc.perform(getAs("/api/admin/users", Role.LAB_ADMIN)).andExpect(status().isForbidden());
+    }
+
+    @Test
     @DisplayName("관리자는 /actuator/metrics를 본다")
     void metrics_admin_returns200() throws Exception {
         mockMvc.perform(metricsAs(Role.ADMIN)).andExpect(status().isOk());
@@ -62,11 +69,15 @@ class ActuatorAccessSecurityTest {
     }
 
     private MockHttpServletRequestBuilder metricsAs(Role role) {
+        return getAs("/actuator/metrics", role);
+    }
+
+    private MockHttpServletRequestBuilder getAs(String path, Role role) {
         User user = mock(User.class);
         when(user.getUserId()).thenReturn(USER_ID);
         when(user.getRole()).thenReturn(role);
         when(customUserDetailsService.loadUserEntityById(USER_ID)).thenReturn(user);
-        return get("/actuator/metrics")
+        return get(path)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtProvider.getIssueToken(USER_ID, true));
     }
 }
