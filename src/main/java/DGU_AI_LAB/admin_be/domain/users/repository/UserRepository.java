@@ -37,6 +37,8 @@ public interface UserRepository extends JpaRepository<User,Long> {
     @Query("SELECT DISTINCT a.user FROM UbuntuAccount a WHERE a.status = DGU_AI_LAB.admin_be.domain.users.entity.UbuntuAccountStatus.RELEASING")
     List<User> findAllWithReleasingAccount();
 
+    List<User> findAllByRoleAndIsActiveTrueOrderByUserId(Role role);
+
     /**
      * 이 권한의 활성 사용자 행을 모두 잠근다. "마지막 활성 관리자" 확인과 권한·활성 변경을 한 트랜잭션에서
      * 이 잠금 뒤에 하면, 두 관리자를 동시에 내리는 요청이 직렬화되어 뒤 요청이 앞 요청의 결과를 보고 판단한다.

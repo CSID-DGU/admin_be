@@ -1,5 +1,8 @@
 package DGU_AI_LAB.admin_be.domain.alarm.service;
 
+import java.util.Optional;
+import DGU_AI_LAB.admin_be.domain.users.repository.UserRepository;
+import DGU_AI_LAB.admin_be.domain.users.entity.Role;
 import DGU_AI_LAB.admin_be.domain.alarm.dto.ChangeRequestDecision;
 import DGU_AI_LAB.admin_be.domain.alarm.dto.ChangeRequestNotice;
 import DGU_AI_LAB.admin_be.domain.alarm.dto.SlackMessageDto;
@@ -82,6 +85,9 @@ class AlarmServiceTest {
     private DmRecipientEmails dmRecipientEmails;
 
     @Mock
+    private UserRepository userRepository;
+
+    @Mock
     private ListOperations<String, Object> listOperations;
 
     private static final String QUEUE_KEY = "slack:notification:queue";
@@ -114,7 +120,8 @@ class AlarmServiceTest {
         NotificationMailer mailer = new NotificationMailer(mailSender);
         ReflectionTestUtils.setField(mailer, "from", "noreply@dgu.ac.kr");
         alarmService = new AlarmService(queue, mailer, channels, messageUtils);
-        requestChannelNotifier = new RequestChannelNotifier(messageUtils, serverProfileRegistry, queue, channels);
+        requestChannelNotifier = new RequestChannelNotifier(messageUtils, serverProfileRegistry, queue, channels,
+                new LabAdminMentions(userRepository, slackApiService));
         userGuideMailer = new UserGuideMailer(messageUtils, podExternalPortRepository, serverProfileRegistry, alarmService);
         when(redisTemplate.opsForList()).thenReturn(listOperations);
     }
@@ -364,6 +371,126 @@ class AlarmServiceTest {
             ArgumentCaptor<SlackMessageDto> captor = ArgumentCaptor.forClass(SlackMessageDto.class);
             verify(listOperations).rightPush(eq(QUEUE_KEY), captor.capture());
             assertThat(captor.getValue().getWebhookUrl()).isEqualTo(ERROR_WEBHOOK);
+        }
+    }
+
+    @Nested
+    @DisplayName("LAB 관리자 태그")
+    class LabAdminTag {
+
+        private static final String TAG_A = "<@U0LABA>";
+        private static final String TAG_B = "<@U0LABB>";
+
+        @BeforeEach
+        void realMessages() {
+            ResourceBundleMessageSource source = new ResourceBundleMessageSource();
+            source.setBasename("messages");
+            source.setDefaultEncoding("UTF-8");
+            useMessages(new MessageUtils(source));
+        }
+
+        private User labAdmin(String name, String slackId) {
+            User admin = mock(User.class);
+            when(admin.getName()).thenReturn(name);
+            when(admin.knownEmails()).thenReturn(List.of(name + "@dgu.ac.kr"));
+            when(slackApiService.findUserId(name, List.of(name + "@dgu.ac.kr"))).thenReturn(Optional.ofNullable(slackId));
+            return admin;
+        }
+
+        private void labAdmins(User... admins) {
+            when(userRepository.findAllByRoleAndIsActiveTrueOrderByUserId(Role.LAB_ADMIN)).thenReturn(List.of(admins));
+        }
+
+        private String queuedMessage() {
+            ArgumentCaptor<SlackMessageDto> captor = ArgumentCaptor.forClass(SlackMessageDto.class);
+            verify(listOperations).rightPush(eq(QUEUE_KEY), captor.capture());
+            return captor.getValue().getMessage();
+        }
+
+        private String newRequest(String email, String serverName) {
+            Request request = mockRequest("이순신", serverName);
+            when(request.getUser().getEmail()).thenReturn(email);
+            requestChannelNotifier.sendNewRequestNotification(request, List.of(), 0);
+            return queuedMessage();
+        }
+
+        private String change(ChangeType type, String email, String serverName) {
+            requestChannelNotifier.sendChangeRequestNotification(new ChangeRequestNotice(7L, type,
+                    LocalDateTime.of(2026, 10, 9, 14, 5), "홍길동", "2021001234", "컴퓨터공학과", email, "honggildong",
+                    serverName, 42L, "내용", "사유"));
+            return queuedMessage();
+        }
+
+        @Test
+        @DisplayName("LAB 사용 신청은 제목 바로 아래에서 LAB 관리자를 부르고, 제목은 그대로 큰 제목이 된다")
+        void labRequest_tagsSingleAdmin() {
+            User admin = labAdmin("가", "U0LABA");
+            labAdmins(admin);
+
+            String message = newRequest("lee@dgu.ac.kr", "LAB");
+
+            assertThat(message.split("\n\n")[1]).isEqualTo(TAG_A + " 님 확인 부탁드립니다.");
+            var blocks = DGU_AI_LAB.admin_be.domain.alarm.SlackBlocks.fromMrkdwn(message);
+            assertThat(blocks.get(0)).containsEntry("type", "header");
+            assertThat(blocks.get(1).toString()).contains(TAG_A + " 님 확인 부탁드립니다.");
+        }
+
+        @Test
+        @DisplayName("LAB 기간 연장은 LAB 관리자가 여럿이면 쉼표로 이어 모두 부른다")
+        void labExtension_tagsAllAdmins() {
+            User a = labAdmin("가", "U0LABA");
+            User b = labAdmin("나", "U0LABB");
+            labAdmins(a, b);
+
+            assertThat(change(ChangeType.EXPIRES_AT, "hong@dgu.ac.kr", "LAB"))
+                    .contains("\n\n" + TAG_A + ", " + TAG_B + " 님 확인 부탁드립니다.\n\n*신청자*");
+        }
+
+        @Test
+        @DisplayName("Slack에서 찾지 못한 사람은 빼고 부른다")
+        void unknownAdmin_isLeftOut() {
+            User a = labAdmin("가", null);
+            User b = labAdmin("나", "U0LABB");
+            labAdmins(a, b);
+
+            assertThat(newRequest("lee@dgu.ac.kr", "LAB")).contains("\n\n" + TAG_B + " 님 확인 부탁드립니다.");
+        }
+
+        @Test
+        @DisplayName("LAB 관리자가 없거나 조회가 실패해도 알림은 태그 없이 간다")
+        void noAdminOrLookupFailure_stillSends() {
+            when(userRepository.findAllByRoleAndIsActiveTrueOrderByUserId(Role.LAB_ADMIN))
+                    .thenThrow(new RuntimeException("DB 연결 실패"));
+
+            assertThat(newRequest("lee@dgu.ac.kr", "LAB")).contains("새 서버 사용 신청").doesNotContain("확인 부탁드립니다");
+        }
+
+        @Test
+        @DisplayName("FARM 신청은 부르지 않는다")
+        void farmRequest_isNotTagged() {
+            User a = labAdmin("가", "U0LABA");
+            labAdmins(a);
+
+            assertThat(newRequest("lee@dgu.ac.kr", "FARM")).doesNotContain("<@");
+        }
+
+        @Test
+        @DisplayName("시험 계정의 LAB 신청은 부르지 않는다")
+        void testAccount_isNotTagged() {
+            User a = labAdmin("가", "U0LABA");
+            labAdmins(a);
+
+            assertThat(newRequest("tester@e2e.local", "LAB")).doesNotContain("<@");
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = ChangeType.class, names = {"GROUP", "PORT", "PASSWORD"})
+        @DisplayName("LAB이라도 기간 연장이 아닌 변경 요청은 부르지 않는다")
+        void otherChanges_areNotTagged(ChangeType type) {
+            User a = labAdmin("가", "U0LABA");
+            labAdmins(a);
+
+            assertThat(change(type, "hong@dgu.ac.kr", "LAB")).doesNotContain("<@");
         }
     }
 
