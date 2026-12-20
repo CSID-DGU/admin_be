@@ -37,6 +37,23 @@ public class SlackNotificationQueue {
                 .build());
     }
 
+    /**
+     * 채널에 올린다. 채널 ID가 있으면 봇으로 올리고 webhook은 봇이 실패했을 때의 예비로만 쓴다. 채널 ID가 없으면(null)
+     * webhook으로 보낸다.
+     */
+    public void channel(String message, String channelId, String fallbackWebhookUrl) {
+        if (channelId == null) {
+            webhook(message, fallbackWebhookUrl);
+            return;
+        }
+        push(SlackMessageDto.builder()
+                .type(SlackMessageDto.MessageType.CHANNEL)
+                .channelId(channelId)
+                .webhookUrl(fallbackWebhookUrl)
+                .message(message)
+                .build());
+    }
+
     public void dm(String username, String email, String message) {
         push(SlackMessageDto.builder()
                 .type(SlackMessageDto.MessageType.DM)

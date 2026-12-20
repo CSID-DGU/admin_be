@@ -455,7 +455,7 @@ class RequestCommandServiceTest {
         }
 
         @Test
-        @DisplayName("변경 요청을 받으면 알림 기록 채널에 접수 사실을 남긴다")
+        @DisplayName("변경 요청을 받으면 관리자 알림 채널에 접수 사실을 남긴다")
         void createSingleChangeRequest_recordsReceipt() {
             User owner = mock(User.class);
             when(owner.getUserId()).thenReturn(1L);

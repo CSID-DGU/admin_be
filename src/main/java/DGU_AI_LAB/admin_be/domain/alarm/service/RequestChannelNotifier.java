@@ -37,7 +37,7 @@ public class RequestChannelNotifier {
 
     /**
      * 테스트용 계정의 이메일 도메인 앞부분(예: tester@e2e.local). 이런 계정의 새 신청서는 서버별 신청서 채널 대신
-     * 알림 기록(noti) 채널로 간다 — 신청서 채널은 승인자가 실제 신청을 판단하는 곳이라 시험 신청이 섞이면 안 된다.
+     * 관리자 알림(noti) 채널로 간다 — 신청서 채널은 승인자가 실제 신청을 판단하는 곳이라 시험 신청이 섞이면 안 된다.
      * 가입은 학교 도메인만 받으므로(EmailDomainPolicy) 이 도메인 계정은 점검 도구가 DB에 직접 넣은 것뿐이다.
      */
     private static final String TEST_EMAIL_DOMAIN_PREFIX = "e2e";
@@ -184,9 +184,8 @@ public class RequestChannelNotifier {
     }
 
     /**
-     * 변경 요청이 들어왔음을 신청서와 같은 블록 양식으로 알린다. 사용 기간 연장은 승인자가 판단하는 신청서 채널로,
-     * 나머지(공유 그룹 추가·추가 포트 변경·비밀번호 변경)는 알림 기록(noti) 채널로 간다. 관리자 화면의
-     * 변경 요청 관리에서 승인·거절한다. 호출자가 커밋 뒤에 부른다.
+     * 변경 요청이 들어왔음을 신청서와 같은 블록 양식으로 알린다. 갈 채널은 {@link #changeRequestChannel}이 정한다.
+     * 관리자 화면의 변경 요청 관리에서 승인·거절한다. 호출자가 커밋 뒤에 부른다.
      */
     public void sendChangeRequestNotification(ChangeRequestNotice notice) {
         safely("변경 요청 접수 알림", () -> {
@@ -248,17 +247,21 @@ public class RequestChannelNotifier {
         });
     }
 
-    /** 변경 요청의 접수 알림과 그 결과가 가는 채널. 승인자가 판단하는 사용 기간 연장만 신청서 채널이고 나머지는 알림 기록 채널이다. */
+    /**
+     * 변경 요청의 접수 알림과 그 결과가 가는 채널. 사용 기간 연장은 서버의 연장 채널(extension-channel)로, 따로 두지
+     * 않았으면 신청서 채널로 간다. 나머지 종류와 테스트용 계정의 것은 관리자 알림 채널로 간다.
+     */
     private RequestChannel changeRequestChannel(ChangeType changeType, String email, String serverName) {
-        return changeType == ChangeType.EXPIRES_AT ? requestChannel(email, serverName) : notiChannel();
+        if (changeType != ChangeType.EXPIRES_AT || isTestAccount(email)) {
+            return notiChannel();
+        }
+        return serverProfileRegistry.extensionWebhookUrl(serverName)
+                .map(url -> new RequestChannel(url, serverProfileRegistry.extensionChannelId(serverName).orElse(null)))
+                .orElseGet(() -> requestChannel(email, serverName));
     }
 
-    /** 신청서·변경 요청 접수 알림의 후속 알림. 그 메시지의 식별자를 알면 스레드 댓글로, 모르면(webhook으로 보냈거나 아직 적히기 전) 일반 메시지로 보낸다. */
+    /** 신청서·변경 요청 접수 알림의 후속 알림. 그 메시지의 식별자를 알면 스레드 댓글로, 모르면(webhook으로 보냈거나 아직 적히기 전) 같은 채널의 일반 메시지로 보낸다. */
     private void replyToRequest(String message, RequestChannel channel, String threadTs) {
-        if (threadTs == null) {
-            queue.webhook(message, channel.webhookUrl(), true);
-            return;
-        }
         enqueueRequestChannel(message, channel, threadTs, null, null);
     }
 
@@ -268,7 +271,7 @@ public class RequestChannelNotifier {
 
     /**
      * 신청서와 그 신청의 취소 알림이 가는 채널. 서버별 신청서 채널로 가고(따로 없으면 관리 채널), 그 채널에는
-     * 이 둘 말고 다른 알림을 보내지 않는다. 테스트용 계정의 것은 webhook이든 봇이든 알림 기록 채널로만 돌린다.
+     * 이 둘 말고 다른 알림을 보내지 않는다. 테스트용 계정의 것은 webhook이든 봇이든 관리자 알림 채널로만 돌린다.
      */
     private RequestChannel requestChannel(Request request, String serverName) {
         return request.isTest() ? notiChannel() : requestChannel(request.getUser().getEmail(), serverName);
@@ -283,7 +286,7 @@ public class RequestChannelNotifier {
                 serverProfileRegistry.requestChannelId(serverName).orElse(null));
     }
 
-    /** 알림 기록(noti) 채널. 블록 양식 글을 봇으로 올릴 수 있으면 봇으로, 채널 ID가 없으면 webhook으로 보낸다. */
+    /** 관리자 알림(noti) 채널. 블록 양식 글을 봇으로 올릴 수 있으면 봇으로, 채널 ID가 없으면 webhook으로 보낸다. */
     private RequestChannel notiChannel() {
         return new RequestChannel(channels.notiWebhookUrl(), channels.notiChannelId());
     }

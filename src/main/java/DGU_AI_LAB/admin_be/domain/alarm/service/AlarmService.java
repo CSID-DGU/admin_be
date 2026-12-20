@@ -17,8 +17,8 @@ import java.util.Arrays;
  * <ul>
  *   <li>결정 요청(승인·거절이 필요한 신청)과 그 후속 변화 → 신청서 채널: {@link RequestChannelNotifier}</li>
  *   <li>조치 필요(실패·멈춤·수동 확인) → 오류 채널 한 곳: {@link #alertNeedsAction}</li>
- *   <li>처리 기록(정상 완료) → 알림 기록(noti) 채널: {@link #recordLog}</li>
- *   <li>사용자 안내 → 메일 + Slack DM + 알림 기록 채널의 발송 기록: {@link #notifyUser},
+ *   <li>처리 기록(정상 완료) → 관리자 알림(noti) 채널: {@link #recordLog}</li>
+ *   <li>사용자 안내 → 메일 + Slack DM + 관리자 알림 채널의 발송 기록: {@link #notifyUser},
  *       메일만 보내는 안내는 {@link #mailUser}(문구는 {@link UserGuideMailer})</li>
  * </ul>
  * 전송 실패는 여기서 잡아 기록한다 — 알림이 실패해도 호출한 쪽의 처리는 실패하지 않는다.
@@ -45,17 +45,18 @@ public class AlarmService {
     public void alertNeedsAction(String messageKey, Object... args) {
         safely("조치 필요 알림", () -> {
             log.warn("[조치 필요] {}", messageKey);
-            queue.webhook(render(messageKey, args), channels.errorWebhookUrl());
+            queue.channel(render(messageKey, args), channels.errorChannelId(), channels.errorWebhookUrl());
         });
     }
 
-    /** 처리 기록: 정상적으로 끝난 일을 나중에 되짚어 볼 수 있게 알림 기록(noti) 채널에 남긴다. */
+    /** 처리 기록: 정상적으로 끝난 일을 나중에 되짚어 볼 수 있게 관리자 알림(noti) 채널에 남긴다. */
     public void recordLog(String messageKey, Object... args) {
-        safely("처리 기록 알림", () -> queue.webhook(render(messageKey, args), channels.notiWebhookUrl()));
+        safely("처리 기록 알림",
+                () -> queue.channel(render(messageKey, args), channels.notiChannelId(), channels.notiWebhookUrl()));
     }
 
     /**
-     * 사용자 안내: 메일과 Slack DM으로 보내고, 보냈다는 기록(본문 없음)을 알림 기록 채널에 남긴다.
+     * 사용자 안내: 메일과 Slack DM으로 보내고, 보냈다는 기록(본문 없음)을 관리자 알림 채널에 남긴다.
      * 메일이 실패하면 기록 대신 오류 채널로 알린다. DM은 메일 성패와 상관없이 보낸다.
      *
      * @return 메일이 나갔으면 true. 호출부가 실패를 보고 다시 보내거나 중복 표시를 풀 수 있게 한다.
@@ -73,7 +74,8 @@ public class AlarmService {
     /** 메일만 보내는 안내(접속 정보처럼 DM으로 보내지 않는 것). 발송 기록 규칙은 {@link #notifyUser}와 같다. */
     public boolean mailUser(String username, String email, String subject, String body) {
         if (mailer.send(email, subject, body)) {
-            queue.webhook(render("notification.monitor.log", username, email, subject), channels.notiWebhookUrl());
+            queue.channel(render("notification.monitor.log", username, email, subject),
+                    channels.notiChannelId(), channels.notiWebhookUrl());
             return true;
         }
         alertNeedsAction("notification.admin.mail-failed", EmailAddresses.mask(email));

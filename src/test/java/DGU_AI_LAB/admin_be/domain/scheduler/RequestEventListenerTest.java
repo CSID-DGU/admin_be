@@ -76,7 +76,7 @@ class RequestEventListenerTest {
     }
 
     @Test
-    @DisplayName("정리했다는 기록을 알림 기록 채널에 남긴다")
+    @DisplayName("정리했다는 기록을 관리자 알림 채널에 남긴다")
     void handleExpiredEvent_sendsAdminNotificationWithServerName() {
         requestEventListener.handleExpiredEvent(EVENT);
 

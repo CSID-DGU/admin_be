@@ -46,6 +46,11 @@ public class ServerProfileRegistry {
                 throw new IllegalStateException("app.servers." + name + ".request-channel이 가리키는 "
                         + WEBHOOK_PREFIX + server.requestChannelOrAdmin() + " 설정이 없다");
             }
+            if (server.hasExtensionChannel()
+                    && !environment.containsProperty(WEBHOOK_PREFIX + server.extensionChannel())) {
+                throw new IllegalStateException("app.servers." + name + ".extension-channel이 가리키는 "
+                        + WEBHOOK_PREFIX + server.extensionChannel() + " 설정이 없다");
+            }
         });
     }
 
@@ -81,6 +86,21 @@ public class ServerProfileRegistry {
     public Optional<String> requestChannelId(String serverName) {
         return find(serverName)
                 .map(server -> environment.getProperty(CHANNEL_ID_PREFIX + server.requestChannelOrAdmin()))
+                .filter(id -> !id.isBlank());
+    }
+
+    /** 사용 기간 연장 요청을 받을 채널의 webhook. 서버에 extension-channel을 두지 않았으면 빈 값이다. */
+    public Optional<String> extensionWebhookUrl(String serverName) {
+        return find(serverName)
+                .filter(Server::hasExtensionChannel)
+                .map(server -> environment.getProperty(WEBHOOK_PREFIX + server.extensionChannel()));
+    }
+
+    /** 그 채널의 Slack 채널 ID. 적어 두지 않았으면 빈 값이고, 그때는 webhook으로만 보낸다. */
+    public Optional<String> extensionChannelId(String serverName) {
+        return find(serverName)
+                .filter(Server::hasExtensionChannel)
+                .map(server -> environment.getProperty(CHANNEL_ID_PREFIX + server.extensionChannel()))
                 .filter(id -> !id.isBlank());
     }
 
