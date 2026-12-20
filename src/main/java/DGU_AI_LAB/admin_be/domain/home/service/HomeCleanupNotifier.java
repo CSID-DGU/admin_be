@@ -5,7 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
- * 홈 삭제 결과를 관리자에게 알린다 — 성공은 알림 기록 채널, 실패는 오류 채널. 사용자에게는 보내지 않는다(삭제일은
+ * 홈 삭제 결과를 관리자에게 알린다 — 성공은 관리자 알림 채널, 실패는 오류 채널. 사용자에게는 보내지 않는다(삭제일은
  * 컨테이너가 끝나기 전에 이미 알렸다).
  */
 @Component

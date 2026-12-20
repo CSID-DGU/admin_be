@@ -117,6 +117,19 @@ class ServerProfileRegistryTest {
     }
 
     @Test
+    @DisplayName("extension-channel은 선택이고, 가리키는 webhook 설정이 없으면 기동 단계에서 실패한다")
+    void extensionChannelIsOptionalButChecked() {
+        assertThat(registry(Map.of("FARM", FARM)).extensionWebhookUrl("FARM")).isEmpty();
+        assertThat(registry(Map.of("FARM", FARM)).extensionChannelId("FARM")).isEmpty();
+
+        Map<String, Server> servers = Map.of("FARM",
+                new Server("farm.example.org", "farm-admin", null, null, null, "farm-inquiry"));
+        assertThatThrownBy(() -> registry(servers))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("slack-webhook-url.farm-inquiry");
+    }
+
+    @Test
     @DisplayName("admin-channel이 가리키는 webhook 설정이 없으면 기동 단계에서 실패한다")
     void missingWebhookFailsFast() {
         Map<String, Server> servers = Map.of("LAB", new Server("lab.example.org", "lab-admin", null, null));

@@ -186,7 +186,27 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("처리 기록은 알림 기록 채널로 적재한다")
+        @DisplayName("채널 ID가 있으면 오류 알림·처리 기록·메일 발송 기록을 봇으로 올리고 webhook은 예비로만 싣는다")
+        void postsByBot_whenChannelIdsConfigured() {
+            ReflectionTestUtils.setField(channels, "errorLogChannelId", "C0ERROR");
+            ReflectionTestUtils.setField(channels, "notiChannelId", NOTI_CHANNEL_ID);
+            when(messageUtils.get(anyString(), any(Object[].class))).thenReturn("본문");
+
+            alarmService.alertNeedsAction("notification.admin.revoke.job-failed", 1L);
+            alarmService.recordLog("notification.admin.delete.success", "FARM");
+            alarmService.mailUser("홍길동", "hong@dgu.ac.kr", "제목", "본문");
+
+            ArgumentCaptor<SlackMessageDto> captor = ArgumentCaptor.forClass(SlackMessageDto.class);
+            verify(listOperations, org.mockito.Mockito.times(3)).rightPush(eq(QUEUE_KEY), captor.capture());
+            assertThat(captor.getAllValues()).allMatch(dto -> dto.getType() == SlackMessageDto.MessageType.CHANNEL);
+            assertThat(captor.getAllValues()).extracting(SlackMessageDto::getChannelId)
+                    .containsExactly("C0ERROR", NOTI_CHANNEL_ID, NOTI_CHANNEL_ID);
+            assertThat(captor.getAllValues()).extracting(SlackMessageDto::getWebhookUrl)
+                    .containsExactly(ERROR_WEBHOOK, NOTI_WEBHOOK, NOTI_WEBHOOK);
+        }
+
+        @Test
+        @DisplayName("처리 기록은 관리자 알림 채널로 적재한다")
         void recordLog_goesToNotiChannel() {
             when(messageUtils.get("notification.admin.delete.success", "FARM", "user1", "FARM")).thenReturn("정리 완료");
 
@@ -221,7 +241,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("사용자 안내는 메일과 Slack DM을 보내고 발송 기록을 알림 기록 채널에 남긴다")
+        @DisplayName("사용자 안내는 메일과 Slack DM을 보내고 발송 기록을 관리자 알림 채널에 남긴다")
         void notifyUser_sendsMailDmAndReceipt() {
             when(messageUtils.get("notification.monitor.log", "홍길동", "hong@dgu.ac.kr", "제목")).thenReturn("발송 기록");
 
@@ -297,7 +317,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("이메일 도메인이 e2e로 시작하는 테스트용 계정의 신청은 신청서 채널이 아니라 알림 기록 채널로 적재된다")
+        @DisplayName("이메일 도메인이 e2e로 시작하는 테스트용 계정의 신청은 신청서 채널이 아니라 관리자 알림 채널로 적재된다")
         void sendNewRequestNotification_routesToNotiChannel_forTestAccount() {
             Request request = mockRequest("tester", "FARM");
             when(request.getUser().getEmail()).thenReturn("Tester@E2E.local");
@@ -384,7 +404,7 @@ class AlarmServiceTest {
 
         @ParameterizedTest
         @EnumSource(value = ChangeType.class, names = {"GROUP", "PORT", "PASSWORD"})
-        @DisplayName("나머지 종류는 알림 기록 채널로 간다")
+        @DisplayName("나머지 종류는 관리자 알림 채널로 간다")
         void otherTypes_goToNotiChannel(ChangeType type) {
             SlackMessageDto dto = send(notice(type, "hong@dgu.ac.kr", "FARM", 42L, "사유"));
 
@@ -392,7 +412,62 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("테스트용 계정의 기간 연장은 신청서 채널이 아니라 알림 기록 채널로 간다")
+        @DisplayName("서버에 연장 채널을 두었으면 기간 연장의 접수와 결과가 모두 그 채널로 간다")
+        void expiresAt_goesToExtensionChannel_whenConfigured() {
+            useLabExtensionChannel();
+
+            SlackMessageDto dto = send(notice(ChangeType.EXPIRES_AT, "hong@dgu.ac.kr", "LAB", 42L, "사유"));
+
+            assertThat(dto.getChannelId()).isEqualTo("C0LABINQ");
+            assertThat(dto.getWebhookUrl()).isEqualTo("https://hooks.slack.com/lab-inquiry");
+            assertThat(dto.getChangeRequestId()).isEqualTo(7L);
+
+            org.mockito.Mockito.clearInvocations(listOperations);
+            requestChannelNotifier.sendChangeRequestDecidedNotification(new ChangeRequestDecision(
+                    7L, ChangeType.EXPIRES_AT, "홍길동", "hong@dgu.ac.kr", "LAB", true, "확인", "1.2"));
+            ArgumentCaptor<SlackMessageDto> reply = ArgumentCaptor.forClass(SlackMessageDto.class);
+            verify(listOperations).rightPush(eq(QUEUE_KEY), reply.capture());
+            assertThat(reply.getValue().getChannelId()).isEqualTo("C0LABINQ");
+            assertThat(reply.getValue().getThreadTs()).isEqualTo("1.2");
+        }
+
+        @ParameterizedTest
+        @EnumSource(value = ChangeType.class, names = {"GROUP", "PORT", "PASSWORD"})
+        @DisplayName("연장 채널을 두어도 나머지 종류는 관리자 알림 채널로 간다")
+        void otherTypes_stayInNotiChannel_evenWithExtensionChannel(ChangeType type) {
+            useLabExtensionChannel();
+
+            assertThat(send(notice(type, "hong@dgu.ac.kr", "LAB", 42L, "사유")).getWebhookUrl()).isEqualTo(NOTI_WEBHOOK);
+        }
+
+        @Test
+        @DisplayName("연장 채널은 그 서버의 실제 요청에만 쓴다 — 다른 서버는 신청서 채널, 테스트용 계정은 관리자 알림 채널이다")
+        void extensionChannel_isScopedToItsServer() {
+            useLabExtensionChannel();
+            assertThat(send(notice(ChangeType.EXPIRES_AT, "hong@dgu.ac.kr", "FARM", 42L, "사유")).getWebhookUrl())
+                    .isEqualTo(FARM_REQUEST_WEBHOOK);
+            org.mockito.Mockito.clearInvocations(listOperations);
+            assertThat(send(notice(ChangeType.EXPIRES_AT, "tester@e2e.local", "LAB", 42L, "사유")).getWebhookUrl())
+                    .isEqualTo(NOTI_WEBHOOK);
+        }
+
+        private void useLabExtensionChannel() {
+            ReflectionTestUtils.setField(requestChannelNotifier, "serverProfileRegistry", new ServerProfileRegistry(
+                    new ServerProfileProperties(Map.of(
+                            "FARM", new ServerProfileProperties.Server("farm.example.org", "farm-admin", "farm-request", null),
+                            "LAB", new ServerProfileProperties.Server("lab.example.org", "lab-admin", "lab-request",
+                                    null, null, "lab-inquiry"))),
+                    new MockEnvironment()
+                            .withProperty("slack-webhook-url.farm-admin", FARM_WEBHOOK)
+                            .withProperty("slack-webhook-url.farm-request", FARM_REQUEST_WEBHOOK)
+                            .withProperty("slack-webhook-url.lab-admin", LAB_WEBHOOK)
+                            .withProperty("slack-webhook-url.lab-request", "https://hooks.slack.com/lab-request")
+                            .withProperty("slack-webhook-url.lab-inquiry", "https://hooks.slack.com/lab-inquiry")
+                            .withProperty("slack-channel-id.lab-inquiry", "C0LABINQ")));
+        }
+
+        @Test
+        @DisplayName("테스트용 계정의 기간 연장은 신청서 채널이 아니라 관리자 알림 채널로 간다")
         void expiresAt_ofTestAccount_goesToNotiChannel() {
             SlackMessageDto dto = send(notice(ChangeType.EXPIRES_AT, "tester@e2e.local", "FARM", 42L, "사유"));
 
@@ -779,7 +854,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("테스트용 계정의 신청서는 봇으로 올릴 때도 서버 신청서 채널이 아니라 알림 기록 채널로만 간다")
+        @DisplayName("테스트용 계정의 신청서는 봇으로 올릴 때도 서버 신청서 채널이 아니라 관리자 알림 채널로만 간다")
         void newRequest_ofTestAccount_neverReachesServerChannel() {
             ReflectionTestUtils.setField(channels, "notiChannelId", NOTI_CHANNEL_ID);
             Request request = mockRequest("tester", "FARM");
@@ -812,7 +887,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("신청서 메시지 식별자를 모르면 취소 알림은 일반 메시지(webhook)로 간다")
+        @DisplayName("신청서 메시지 식별자를 모르면 취소 알림은 봇이 일반 메시지로 올린다")
         void cancel_goesByWebhook_whenMessageUnknown() {
             Request request = mockRequest("홍길동", "FARM");
             when(messageUtils.get(anyString(), any(Object[].class))).thenReturn("취소 알림");
@@ -820,7 +895,7 @@ class AlarmServiceTest {
             requestChannelNotifier.prepareRequestCancelledNotification(request).run();
 
             SlackMessageDto dto = queued();
-            assertThat(dto.getType()).isEqualTo(SlackMessageDto.MessageType.WEBHOOK);
+            assertThat(dto.getType()).isEqualTo(SlackMessageDto.MessageType.CHANNEL);
             assertThat(dto.getWebhookUrl()).isEqualTo(FARM_REQUEST_WEBHOOK);
             assertThat(dto.isBlockLayout()).isTrue();
         }
@@ -891,7 +966,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("신청서 메시지 식별자를 모르면 신청서 채널에 일반 메시지(webhook)로 보낸다")
+        @DisplayName("신청서 메시지 식별자를 모르면 신청서 채널에 봇이 일반 메시지로 올린다")
         void goesByWebhook_whenMessageUnknown() {
             Request request = fulfilledRequest("FARM");
             when(messageUtils.get(anyString(), any(Object[].class))).thenReturn("생성 완료");
@@ -900,7 +975,7 @@ class AlarmServiceTest {
 
             ArgumentCaptor<SlackMessageDto> captor = ArgumentCaptor.forClass(SlackMessageDto.class);
             verify(listOperations).rightPush(eq(QUEUE_KEY), captor.capture());
-            assertThat(captor.getValue().getType()).isEqualTo(SlackMessageDto.MessageType.WEBHOOK);
+            assertThat(captor.getValue().getType()).isEqualTo(SlackMessageDto.MessageType.CHANNEL);
             assertThat(captor.getValue().getWebhookUrl()).isEqualTo(FARM_REQUEST_WEBHOOK);
         }
 
@@ -941,7 +1016,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("테스트용 계정의 취소 알림은 신청서와 같이 알림 기록 채널로 간다")
+        @DisplayName("테스트용 계정의 취소 알림은 신청서와 같이 관리자 알림 채널로 간다")
         void routesToNotiChannel_forTestAccount() {
             Request request = mockRequest("tester", "FARM");
             when(request.getUser().getEmail()).thenReturn("tester@e2e.local");
@@ -996,7 +1071,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("거절된 공유 그룹 추가는 알림 기록 채널의 접수 알림에 거절 사유와 함께 댓글로 단다")
+        @DisplayName("거절된 공유 그룹 추가는 관리자 알림 채널의 접수 알림에 거절 사유와 함께 댓글로 단다")
         void rejectedGroup_repliesInNotiChannelThread() {
             useRealMessages();
             ReflectionTestUtils.setField(channels, "notiChannelId", NOTI_CHANNEL_ID);
@@ -1025,7 +1100,7 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("테스트용 계정의 사용 기간 연장 결과는 접수 알림과 같이 알림 기록 채널로 간다")
+        @DisplayName("테스트용 계정의 사용 기간 연장 결과는 접수 알림과 같이 관리자 알림 채널로 간다")
         void testAccountExpiry_staysInNotiChannel() {
             useRealMessages();
 
@@ -1054,8 +1129,8 @@ class AlarmServiceTest {
         }
 
         @Test
-        @DisplayName("신청서 메시지 식별자를 모르면 거절 알림은 신청서 채널에 일반 메시지(webhook)로 간다")
-        void rejectedRequest_goesByWebhook_whenMessageUnknown() {
+        @DisplayName("신청서 메시지 식별자를 모르면 거절 알림은 신청서 채널에 봇이 일반 메시지로 올린다")
+        void rejectedRequest_goesAsPlainMessage_whenMessageUnknown() {
             useRealMessages();
             Request request = mockRequest("홍길동", "hong@dgu.ac.kr", "FARM");
             when(request.getRequestId()).thenReturn(42L);
@@ -1063,7 +1138,9 @@ class AlarmServiceTest {
             requestChannelNotifier.sendRequestRejectedNotification(request, null);
 
             SlackMessageDto dto = queued();
-            assertThat(dto.getType()).isEqualTo(SlackMessageDto.MessageType.WEBHOOK);
+            assertThat(dto.getType()).isEqualTo(SlackMessageDto.MessageType.CHANNEL);
+            assertThat(dto.getChannelId()).isEqualTo(FARM_REQUEST_CHANNEL_ID);
+            assertThat(dto.getThreadTs()).isNull();
             assertThat(dto.getWebhookUrl()).isEqualTo(FARM_REQUEST_WEBHOOK);
             assertThat(dto.getMessage()).contains("• *사유:* 없음");
         }

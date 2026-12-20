@@ -22,7 +22,7 @@ public final class Alerts {
         return callsOf(mock, "alertNeedsAction");
     }
 
-    /** 처리 기록(알림 기록 채널). */
+    /** 처리 기록(관리자 알림 채널). */
     public static List<String> recorded(AlarmService mock) {
         return callsOf(mock, "recordLog");
     }

@@ -113,7 +113,7 @@ public class Request extends BaseTimeEntity {
     @Column(name = "slack_message_ts", length = 32)
     private String slackMessageTs;
 
-    /** 관리자가 간편 생성한 테스트 Pod 여부. 알림은 알림 기록 채널로만 가고 안내 메일은 보내지 않는다. */
+    /** 관리자가 간편 생성한 테스트 Pod 여부. 알림은 관리자 알림 채널로만 가고 안내 메일은 보내지 않는다. */
     @Column(name = "is_test", nullable = false)
     private boolean test = false;
 
