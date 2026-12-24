@@ -17,8 +17,8 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 사용자에게 메일로만 보내는 안내의 문구를 만든다(접속 정보처럼 Slack DM으로 보내지 않는 것). 보내고 기록을 남기는
- * 일은 {@link AlarmService#mailUser}가 한다.
+ * 사용자에게 보내는 접속 정보·신청 결과 안내의 문구를 만든다. 대부분 메일로만 보내고({@link AlarmService#mailUser}),
+ * 컨테이너를 다시 만들어 접속 포트가 바뀐 안내만 Slack DM으로도 보낸다({@link AlarmService#notifyUser}).
  */
 @Component
 @RequiredArgsConstructor
@@ -64,9 +64,9 @@ public class UserGuideMailer {
     }
 
     /**
-     * [접속 포트 변경 안내 메일] 마이그레이션으로 새 Pod에 다른 포트가 배정됐을 때 보낸다. 사용자가 저장해 둔
+     * [접속 포트 변경 안내 메일·Slack DM] 재시작·마이그레이션으로 새 Pod에 다른 포트가 배정됐을 때 보낸다. 사용자가 저장해 둔
      * SSH 설정이 조용히 끊기지 않게 생성 안내와 같은 방식(포워딩 서버는 공인 포트)으로 새 접속 정보를 알린다.
-     * 포트는 커밋된 신청의 포트 기록에서 읽는다.
+     * 포트는 커밋된 신청의 포트 기록에서 읽는다. 쓰던 접속이 갑자기 끊긴 상황이라 DM으로도 보낸다(비밀번호는 넣지 않는다).
      */
     public void sendContainerPortsChangedEmail(Request request) {
         User user = request.getUser();
@@ -85,7 +85,7 @@ public class UserGuideMailer {
                 resolveHostIp(serverName),                        // {4}
                 PodPortUtils.formatExtraPortSummary(allPorts));   // {5}
 
-        alarmService.mailUser(user.getName(), user.getEmail(), subject, body);
+        alarmService.notifyUser(user.getName(), user.getEmail(), subject, body);
     }
 
     /**

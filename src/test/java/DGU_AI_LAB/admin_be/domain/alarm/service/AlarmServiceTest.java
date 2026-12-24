@@ -867,6 +867,13 @@ class AlarmServiceTest {
             ArgumentCaptor<SimpleMailMessage> captor = ArgumentCaptor.forClass(SimpleMailMessage.class);
             verify(mailSender).send(captor.capture());
             assertThat(captor.getValue().getTo()).containsExactly("lee@dgu.ac.kr");
+            // 쓰던 접속이 끊긴 상황이라 같은 글을 Slack DM으로도 보낸다.
+            ArgumentCaptor<SlackMessageDto> queued = ArgumentCaptor.forClass(SlackMessageDto.class);
+            verify(listOperations, times(2)).rightPush(eq(QUEUE_KEY), queued.capture());
+            SlackMessageDto dm = queued.getAllValues().get(0);
+            assertThat(dm.getType()).isEqualTo(SlackMessageDto.MessageType.DM);
+            assertThat(dm.getEmail()).isEqualTo("lee@dgu.ac.kr");
+            assertThat(dm.getMessage()).isEqualTo(captor.getValue().getText());
         }
 
         @Test
