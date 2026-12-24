@@ -96,6 +96,33 @@ class UserNoticeRenderingTest {
     }
 
     @Test
+    @DisplayName("디스크 경고: 홈 밖 사용량임을 밝히고, 제목이 없는 DM에서도 긴급인지 알 수 있다")
+    void diskUsageNotice() {
+        String lead = messageUtils.get("notification.disk-usage.critical.lead");
+        String body = messageUtils.get("notification.disk-usage.body", NAME, lead, "LAB", "lab5", "janggil",
+                "46.0", "50.0", "92", "  - /var/tmp/x : 40.0GB");
+
+        assertThat(body).startsWith("안녕하세요, " + NAME + "님.\n\n(긴급) ").contains("홈 디렉터리 밖 디스크 사용량이")
+                .contains("46.0GB / 한도 50.0GB (92%)").contains("/home/janggil").doesNotContainPattern("\\{\\d+}");
+        assertThat(messageUtils.get("notification.disk-usage.warning.lead")).contains("홈 디렉터리 밖").doesNotContain("긴급");
+        assertThat(messageUtils.get("notification.disk-usage.warning.subject", "75"))
+                .isEqualTo("[Provi] 컨테이너 홈 밖 디스크 사용량이 75%입니다");
+        assertThat(messageUtils.get("notification.disk-usage.critical.subject", "92"))
+                .isEqualTo("[Provi] (긴급) 컨테이너 홈 밖 디스크 사용량이 92%입니다 - 곧 컨테이너가 멈춥니다");
+    }
+
+    @Test
+    @DisplayName("포트 변경: 다시 만들어서 바뀌었다고 알리고 새 포트와 접속 명령어가 들어간다")
+    void portsChanged() {
+        String body = messageUtils.get("email.container.ports-changed.body", NAME, "janggil", "9413", "9414",
+                "lab.example.org", "없음");
+
+        assertWellFormed("ports-changed", body);
+        assertThat(body).contains("컨테이너를 다시 만들면서 접속 포트 번호가 변경되었습니다")
+                .contains("ssh -p 9413 janggil@lab.example.org").contains("http://lab.example.org:9414");
+    }
+
+    @Test
     @DisplayName("NotificationMailer: 렌더링한 제목·본문을 그대로 한 통의 메일로 보낸다")
     void mailerSendsRenderedBody() {
         JavaMailSender sender = mock(JavaMailSender.class);
