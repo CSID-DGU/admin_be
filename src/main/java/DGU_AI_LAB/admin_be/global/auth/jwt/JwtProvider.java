@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Date;
 
 @Getter
@@ -32,6 +33,8 @@ public class JwtProvider {
     private static final String TOKEN_TYPE_CLAIM = "token_type";
     private static final String ACCESS = "access";
     private static final String REFRESH = "refresh";
+    // 위키 쿠키에만 담는 토큰. 종류가 달라 이 토큰으로는 API를 부르거나 로그인을 이어 갈 수 없다.
+    private static final String WIKI = "wiki";
     private static final String JWT_TYPE = "JWT";
 
     @PostConstruct
@@ -44,34 +47,37 @@ public class JwtProvider {
         else return generateToken(userId, REFRESH_TOKEN_EXPIRE_TIME, REFRESH);
     }
 
+    /** 위키를 볼 때만 쓰는 토큰을 발급한다. */
+    public String issueWikiToken(Long userId, Duration lifetime) {
+        return generateToken(userId, lifetime.toMillis(), WIKI);
+    }
+
     /** 서명·만료·종류(access)를 확인하고 클레임을 돌려준다. */
     public Claims parseAccessToken(String accessToken) {
-        Claims claims;
-        try {
-            claims = getJwtParser().parseSignedClaims(accessToken).getPayload();
-        } catch (ExpiredJwtException e) {
-            throw new UnauthorizedException(ErrorCode.EXPIRED_ACCESS_TOKEN);
-        } catch (Exception e) {
-            throw new UnauthorizedException(ErrorCode.INVALID_ACCESS_TOKEN_VALUE);
-        }
-        if (!ACCESS.equals(claims.get(TOKEN_TYPE_CLAIM, String.class))) {
-            throw new UnauthorizedException(ErrorCode.INVALID_ACCESS_TOKEN_VALUE);
-        }
-        return claims;
+        return parse(accessToken, ACCESS, ErrorCode.EXPIRED_ACCESS_TOKEN, ErrorCode.INVALID_ACCESS_TOKEN_VALUE);
     }
 
     /** 서명·만료·종류(refresh)를 확인하고 클레임을 돌려준다. */
     public Claims parseRefreshToken(String refreshToken) {
+        return parse(refreshToken, REFRESH, ErrorCode.EXPIRED_REFRESH_TOKEN, ErrorCode.INVALID_REFRESH_TOKEN_VALUE);
+    }
+
+    /** 서명·만료·종류(wiki)를 확인하고 클레임을 돌려준다. */
+    public Claims parseWikiToken(String wikiToken) {
+        return parse(wikiToken, WIKI, ErrorCode.EXPIRED_ACCESS_TOKEN, ErrorCode.INVALID_ACCESS_TOKEN_VALUE);
+    }
+
+    private Claims parse(String token, String tokenType, ErrorCode expired, ErrorCode invalid) {
         Claims claims;
         try {
-            claims = getJwtParser().parseSignedClaims(refreshToken).getPayload();
+            claims = getJwtParser().parseSignedClaims(token).getPayload();
         } catch (ExpiredJwtException e) {
-            throw new UnauthorizedException(ErrorCode.EXPIRED_REFRESH_TOKEN);
+            throw new UnauthorizedException(expired);
         } catch (Exception e) {
-            throw new UnauthorizedException(ErrorCode.INVALID_REFRESH_TOKEN_VALUE);
+            throw new UnauthorizedException(invalid);
         }
-        if (!REFRESH.equals(claims.get(TOKEN_TYPE_CLAIM, String.class))) {
-            throw new UnauthorizedException(ErrorCode.INVALID_REFRESH_TOKEN_VALUE);
+        if (!tokenType.equals(claims.get(TOKEN_TYPE_CLAIM, String.class))) {
+            throw new UnauthorizedException(invalid);
         }
         return claims;
     }
