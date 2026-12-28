@@ -11,6 +11,7 @@ public class SecurityWhitelist {
             "/api/auth/token-refresh", // 액세스 토큰이 만료된 뒤에 부르므로 리프레시 토큰으로만 확인한다
             "/api/auth/email/**",
             "/api/auth/password-reset-codes", "/api/auth/password-resets", // 로그인 못 하는 사용자가 메일 인증으로 신청
+            "/api/auth/wiki-session", // 위키 요청에는 Authorization이 없어 위키 쿠키로 확인한다. 로그아웃 뒤에도 쿠키를 지울 수 있어야 한다
             "/actuator/health", "/actuator/info",
             "/api/requests/config/**", // JWT 대신 InternalTokenFilter(X-Internal-Token)로 보호
             "/api/internal/**"         // JWT 대신 InternalTokenFilter(X-Internal-Token)로 보호
