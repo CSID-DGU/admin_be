@@ -20,6 +20,7 @@ public class WikiComment {
     @Getter
     private Long id;
 
+    @Getter
     @Column(name = "page_path", nullable = false, length = 500)
     private String pagePath;
     @Getter

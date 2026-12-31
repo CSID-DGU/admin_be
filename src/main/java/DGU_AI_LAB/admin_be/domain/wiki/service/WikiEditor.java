@@ -1,0 +1,81 @@
+package DGU_AI_LAB.admin_be.domain.wiki.service;
+
+import DGU_AI_LAB.admin_be.domain.wiki.dto.WikiComments;
+import DGU_AI_LAB.admin_be.global.auth.CustomUserDetails;
+import DGU_AI_LAB.admin_be.global.config.RuntimeModeProperties;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.Map;
+
+/** Provi가 작성자를 확인한다. Git 쓰기 키는 같은 Pod의 편집기 컨테이너에만 있다. */
+@Service
+public class WikiEditor {
+    public record Change(
+            @NotBlank @Size(max = 500) @Pattern(regexp = WikiComments.PAGE) String page,
+            @NotBlank @Pattern(regexp = "[0-9a-f]{40}") String base,
+            @NotBlank @Size(max = 256000) String source,
+            @Size(max = 100) String summary) {}
+    public record Document(String page, String blob, String source, String html, String commit, String message) {}
+    private record Save(String page, String base, String source, String summary, Long userId, String name) {}
+
+    private final RestClient client;
+    private final WikiLiveUpdates updates;
+    private final boolean enabled;
+
+    public WikiEditor(@Value("${wiki.editor.enabled:false}") boolean enabled,
+                      RuntimeModeProperties mode, WikiLiveUpdates updates) {
+        this.enabled = enabled && !mode.shadow();
+        this.updates = updates;
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build());
+        factory.setReadTimeout(Duration.ofSeconds(55));
+        this.client = RestClient.builder().requestFactory(factory).baseUrl("http://127.0.0.1:18471").build();
+    }
+
+    public ResponseEntity<Document> read(String page) {
+        return send("/read", Map.of("page", page));
+    }
+
+    public ResponseEntity<Document> preview(Change change) {
+        return send("/preview", change);
+    }
+
+    public ResponseEntity<Document> save(Change change, CustomUserDetails actor) {
+        ResponseEntity<Document> response = send("/save", new Save(change.page(), change.base(),
+                change.source(), change.summary(), actor.getUserId(), actor.getName()));
+        if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+            updates.documentChanged(change.page(), response.getBody().blob());
+        }
+        return response;
+    }
+
+    private ResponseEntity<Document> send(String path, Object body) {
+        if (!enabled) return ResponseEntity.status(503).build();
+        try {
+            Document result = client.post().uri(path).contentType(MediaType.APPLICATION_JSON)
+                    .body(body).retrieve().body(Document.class);
+            if (result == null) return ResponseEntity.status(502).build();
+            return ResponseEntity.ok(result);
+        } catch (RestClientResponseException e) {
+            int status = e.getStatusCode().value();
+            if (status == 400 || status == 404 || status == 409 || status == 422) {
+                return ResponseEntity.status(status).body(e.getResponseBodyAs(Document.class));
+            }
+            return ResponseEntity.status(502).build();
+        } catch (RestClientException e) {
+            return ResponseEntity.status(503).build();
+        }
+    }
+}

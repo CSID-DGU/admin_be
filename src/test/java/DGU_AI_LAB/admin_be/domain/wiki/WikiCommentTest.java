@@ -1,6 +1,7 @@
 package DGU_AI_LAB.admin_be.domain.wiki;
 
 import DGU_AI_LAB.admin_be.domain.users.entity.Role;
+import DGU_AI_LAB.admin_be.domain.wiki.service.WikiLiveUpdates;
 import DGU_AI_LAB.admin_be.domain.users.entity.User;
 import DGU_AI_LAB.admin_be.domain.users.repository.UserRepository;
 import DGU_AI_LAB.admin_be.global.auth.jwt.JwtProvider;
@@ -35,6 +36,7 @@ class WikiCommentTest {
     @Autowired UserRepository users;
     @Autowired JwtProvider jwt;
     @Autowired JdbcTemplate db;
+    @Autowired WikiLiveUpdates live;
     private User first;
     private User second;
 
@@ -119,6 +121,52 @@ class WikiCommentTest {
         call(first, post(API), Map.of("page", PAGE, "content", "내용", "anchor", Map.of()), 400);
         call(first, post(API + "/999999/replies"), Map.of("content", "답글"), 404);
         assertThat(list(first).path("comments").size()).isZero();
+    }
+
+    @Test
+    void changesWakeOnlyReadersOfThatDocumentAfterCommit() throws Exception {
+        var current = (WikiLiveUpdates.Version) live.watch(PAGE, "").getResult();
+        var other = live.watch("other.md", ((WikiLiveUpdates.Version) live.watch("other.md", "").getResult()).cursor());
+        var pending = mvc.perform(get("/api/admin/wiki/live")
+                .param("page", PAGE).param("since", current.cursor())
+                .header("Authorization", "Bearer " + jwt.getIssueToken(second.getUserId(), true)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
+                .andReturn();
+        call(first, post(API), createRequest(), 201);
+        var event = (WikiLiveUpdates.Version) pending.getAsyncResult(2000);
+        assertThat(event.cursor()).isNotEqualTo(current.cursor());
+        assertThat(other.hasResult()).isFalse();
+        mvc.perform(asyncDispatch(pending)).andExpect(status().isOk());
+        assertThat(live.watch(PAGE, current.cursor()).getResult()).isEqualTo(event);
+        var awaiting = live.watch(PAGE, event.cursor());
+        live.documentChanged(PAGE, "new-blob");
+        assertThat(((WikiLiveUpdates.Version) awaiting.getResult()).document()).isEqualTo("new-blob");
+    }
+
+    @Test
+    void revokedReaderCannotFinishLiveRequest() throws Exception {
+        var current = (WikiLiveUpdates.Version) live.watch(PAGE, "").getResult();
+        var pending = mvc.perform(get("/api/admin/wiki/live")
+                .param("page", PAGE).param("since", current.cursor())
+                .header("Authorization", "Bearer " + jwt.getIssueToken(second.getUserId(), true)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted())
+                .andReturn();
+        second.changeRole(Role.USER);
+        users.save(second);
+        live.commentsChanged(PAGE);
+        pending.getAsyncResult(2000);
+        mvc.perform(asyncDispatch(pending)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void documentEndpointsRequireAdminAndStayOffWithoutAnEditor() throws Exception {
+        String docs = "/api/admin/wiki/document";
+        User user = account(3, "사용자", Role.LAB_ADMIN);
+        call(user, get("/api/admin/wiki/live").param("page", PAGE), null, 403);
+        call(user, get(docs).param("page", PAGE), null, 403);
+        call(user, put(docs), Map.of(), 403);
+        call(first, put(docs), Map.of("page","../wrong.md","base","0".repeat(40),"source","test"), 400);
+        call(first, get(docs).param("page", PAGE), null, 503);
     }
 
     private Map<String,Object> createRequest() {
