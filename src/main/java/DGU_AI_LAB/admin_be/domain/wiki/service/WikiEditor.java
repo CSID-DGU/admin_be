@@ -20,6 +20,7 @@ import org.springframework.web.client.RestClientResponseException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Map;
+import java.util.List;
 
 /** Provi가 작성자를 확인한다. Git 쓰기 키는 같은 Pod의 편집기 컨테이너에만 있다. */
 @Service
@@ -33,7 +34,10 @@ public class WikiEditor {
     public record Document(String page, String blob, String source, String html, String commit, String message,
                            Map<String, String> images) {}
     private record Save(String page, String base, String source, String summary, Long userId, String name,
-                        Long githubId, String githubLogin, Map<String, String> images) {}
+                        Long githubId, String githubLogin, Map<String, String> images,
+                        List<Credit> contributors) {}
+    private record Credit(Long userId, String name, Long githubId, String githubLogin) {}
+    record Merge(String source, String state) {}
 
     // PNG/JPEG 파일명은 편집기가 생성한다. 디렉터리나 임의의 Git 경로를 입력받지 않는다.
     private static final java.util.regex.Pattern IMAGE = java.util.regex.Pattern.compile(
@@ -79,24 +83,47 @@ public class WikiEditor {
         return send("/preview", change);
     }
 
+    Merge merge(Map<String, String> change) {
+        if (!enabled) throw new IllegalStateException("Wiki editor is disabled");
+        return client.post().uri("/merge").contentType(MediaType.APPLICATION_JSON)
+                .body(change).retrieve().body(Merge.class);
+    }
+
+    private Credit credit(Long id, String name) {
+        var link = links.findById(id).orElse(null);
+        return new Credit(id, name, link == null ? null : link.getGithubId(), link == null ? null : link.getLogin());
+    }
+
     public ResponseEntity<Document> save(Change change, CustomUserDetails actor) {
+        return save(change, actor, Map.of());
+    }
+
+    ResponseEntity<Document> save(Change change, CustomUserDetails actor, Map<Long, String> authors) {
         Map<String, String> images = change.images() == null ? Map.of() : change.images();
-        int remaining = MAX_IMAGE_CHARS;
-        for (var image : images.entrySet()) {
-            if (!IMAGE.matcher(image.getKey()).matches() || image.getValue() == null || image.getValue().isBlank()) {
-                return ResponseEntity.badRequest().build();
-            }
-            remaining -= image.getValue().length();
-            if (remaining < 0) return ResponseEntity.status(413).build();
+        if (!validImages(images)) return ResponseEntity.badRequest().build();
+        if (images.values().stream().mapToInt(String::length).sum() > MAX_IMAGE_CHARS) {
+            return ResponseEntity.status(413).build();
         }
-        var link = links.findById(actor.getUserId()).orElse(null);
+        Credit publisher = credit(actor.getUserId(), actor.getName());
+        List<Credit> contributors = authors.entrySet().stream()
+                .map(e -> e.getKey().equals(actor.getUserId()) ? publisher : credit(e.getKey(), e.getValue())).toList();
         ResponseEntity<Document> response = send("/save", new Save(change.page(), change.base(),
-                change.source(), change.summary(), actor.getUserId(), actor.getName(),
-                link == null ? null : link.getGithubId(), link == null ? null : link.getLogin(), images));
+                change.source(), change.summary(), publisher.userId(), publisher.name(),
+                publisher.githubId(), publisher.githubLogin(), images, contributors));
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
             updates.documentChanged(change.page(), change.base(), response.getBody());
         }
         return response;
+    }
+
+    static boolean validImages(Map<String, String> images) {
+        if (images.size() > 8) return false;
+        for (var image : images.entrySet()) {
+            if (!IMAGE.matcher(image.getKey()).matches() || image.getValue() == null || image.getValue().isBlank()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private ResponseEntity<Document> send(String path, Object body) {
