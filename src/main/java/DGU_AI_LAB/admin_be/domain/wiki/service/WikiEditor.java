@@ -58,7 +58,12 @@ public class WikiEditor {
         return RestClient.builder().requestFactory(factory).baseUrl("http://127.0.0.1:18471").build();
     }
 
-    public ResponseEntity<Document> read(String page) {
+    public ResponseEntity<Document> read(String page, String base, String version) {
+        // 알림을 받은 탭만 저장 결과를 공유한다. 직접 편집을 시작할 때는 항상 Git 원본을 읽는다.
+        if (enabled && base != null && version != null) {
+            Document saved = updates.saved(page, base, version);
+            if (saved != null) return ResponseEntity.ok(saved);
+        }
         return send("/read", Map.of("page", page));
     }
 
@@ -72,7 +77,7 @@ public class WikiEditor {
                 change.source(), change.summary(), actor.getUserId(), actor.getName(),
                 link == null ? null : link.getGithubId(), link == null ? null : link.getLogin()));
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-            updates.documentChanged(change.page(), response.getBody().blob());
+            updates.documentChanged(change.page(), change.base(), response.getBody());
         }
         return response;
     }
