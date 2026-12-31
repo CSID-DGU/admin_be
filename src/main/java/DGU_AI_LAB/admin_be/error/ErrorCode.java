@@ -53,7 +53,11 @@ public enum ErrorCode {
     WIKI_COMMENT_CONFLICT(HttpStatus.CONFLICT, "댓글이 변경되었거나 이미 해결되었습니다. 새로고침 후 다시 확인해 주세요."),
     GITHUB_LINK_CONFLICT(HttpStatus.CONFLICT, "이미 연결된 계정입니다. 기존 연결을 해제한 뒤 다시 시도해 주세요."),
     GITHUB_LINK_EXPIRED(HttpStatus.GONE, "연결 요청이 만료되었습니다. 다시 시작해 주세요."),
-    GITHUB_LINK_DENIED(HttpStatus.BAD_REQUEST, "GitHub에서 인증을 취소했습니다."),
+    GITHUB_GIST_URL(HttpStatus.BAD_REQUEST, "본인 계정으로 만든 Gist의 주소를 확인해 주세요."),
+    GITHUB_GIST_NOT_FOUND(HttpStatus.NOT_FOUND, "Gist를 찾지 못했습니다. 저장한 Gist 주소를 확인해 주세요."),
+    GITHUB_GIST_PUBLIC(HttpStatus.BAD_REQUEST, "공개 Gist는 사용할 수 없습니다. 새 코드를 받아 Secret Gist를 만들어 주세요."),
+    GITHUB_GIST_CONTENT(HttpStatus.BAD_REQUEST, "Gist 파일 하나에 이 화면의 인증 코드만 넣어 주세요."),
+    GITHUB_GIST_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "GitHub 조회 한도에 도달했습니다. 잠시 후 다시 시도해 주세요."),
     GITHUB_LINK_WAIT(HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 요청해 주세요."),
     GITHUB_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "GitHub 계정을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 
