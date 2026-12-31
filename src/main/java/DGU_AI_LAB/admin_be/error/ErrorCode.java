@@ -50,6 +50,7 @@ public enum ErrorCode {
      * 409 Conflict
      */
     CONFLICT(HttpStatus.CONFLICT, "이미 존재하는 리소스입니다."),
+    WIKI_COMMENT_CONFLICT(HttpStatus.CONFLICT, "댓글이 변경되었거나 이미 해결되었습니다. 새로고침 후 다시 확인해 주세요."),
 
     /**
      * 413 Payload Too Large
