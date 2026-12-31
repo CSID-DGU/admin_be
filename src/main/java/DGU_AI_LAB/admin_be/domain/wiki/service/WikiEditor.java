@@ -28,10 +28,17 @@ public class WikiEditor {
             @NotBlank @Size(max = 500) @Pattern(regexp = WikiComments.PAGE) String page,
             @NotBlank @Pattern(regexp = "[0-9a-f]{40}") String base,
             @NotBlank @Size(max = 256000) String source,
-            @Size(max = 100) String summary) {}
-    public record Document(String page, String blob, String source, String html, String commit, String message) {}
+            @Size(max = 100) String summary,
+            @Size(max = 8) Map<String, String> images) {}
+    public record Document(String page, String blob, String source, String html, String commit, String message,
+                           Map<String, String> images) {}
     private record Save(String page, String base, String source, String summary, Long userId, String name,
-                        Long githubId, String githubLogin) {}
+                        Long githubId, String githubLogin, Map<String, String> images) {}
+
+    // PNG/JPEG 파일명은 편집기가 생성한다. 디렉터리나 임의의 Git 경로를 입력받지 않는다.
+    private static final java.util.regex.Pattern IMAGE = java.util.regex.Pattern.compile(
+            "images/wiki-[0-9a-f]{32}\\.(?:png|jpg)");
+    private static final int MAX_IMAGE_CHARS = 950_000;
 
     private final RestClient client;
     private final WikiLiveUpdates updates;
@@ -68,14 +75,24 @@ public class WikiEditor {
     }
 
     public ResponseEntity<Document> preview(Change change) {
+        if (change.images() != null && !change.images().isEmpty()) return ResponseEntity.badRequest().build();
         return send("/preview", change);
     }
 
     public ResponseEntity<Document> save(Change change, CustomUserDetails actor) {
+        Map<String, String> images = change.images() == null ? Map.of() : change.images();
+        int remaining = MAX_IMAGE_CHARS;
+        for (var image : images.entrySet()) {
+            if (!IMAGE.matcher(image.getKey()).matches() || image.getValue() == null || image.getValue().isBlank()) {
+                return ResponseEntity.badRequest().build();
+            }
+            remaining -= image.getValue().length();
+            if (remaining < 0) return ResponseEntity.status(413).build();
+        }
         var link = links.findById(actor.getUserId()).orElse(null);
         ResponseEntity<Document> response = send("/save", new Save(change.page(), change.base(),
                 change.source(), change.summary(), actor.getUserId(), actor.getName(),
-                link == null ? null : link.getGithubId(), link == null ? null : link.getLogin()));
+                link == null ? null : link.getGithubId(), link == null ? null : link.getLogin(), images));
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
             updates.documentChanged(change.page(), change.base(), response.getBody());
         }
@@ -91,6 +108,7 @@ public class WikiEditor {
             return ResponseEntity.ok(result);
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
+            if (status == 413) return ResponseEntity.status(413).build();
             if (status == 400 || status == 404 || status == 409 || status == 422) {
                 return ResponseEntity.status(status).body(e.getResponseBodyAs(Document.class));
             }

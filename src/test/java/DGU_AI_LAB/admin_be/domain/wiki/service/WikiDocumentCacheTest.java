@@ -38,7 +38,7 @@ class WikiDocumentCacheTest {
                 """, APPLICATION_JSON));
         server.expect(requestTo("http://127.0.0.1:18471/read"))
                 .andRespond(withSuccess("{\"blob\":\"remote\"}", APPLICATION_JSON));
-        var saved = editor.save(new WikiEditor.Change(PAGE, "old", "# 제목", ""), actor).getBody();
+        var saved = editor.save(new WikiEditor.Change(PAGE, "old", "# 제목", "", null), actor).getBody();
         for (var reader : readers) {
             var change = (WikiLiveUpdates.Version) reader.getResult();
             assertThat(change.document()).isEqualTo("new");
@@ -80,6 +80,6 @@ class WikiDocumentCacheTest {
     }
 
     private WikiEditor.Document doc(String value) {
-        return new WikiEditor.Document(PAGE, value, value, value + "!", "sha", null);
+        return new WikiEditor.Document(PAGE, value, value, value + "!", "sha", null, null);
     }
 }

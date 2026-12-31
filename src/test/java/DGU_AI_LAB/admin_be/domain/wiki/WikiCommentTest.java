@@ -141,7 +141,7 @@ class WikiCommentTest {
         assertThat(live.watch(PAGE, current.cursor()).getResult()).isEqualTo(event);
         var awaiting = live.watch(PAGE, event.cursor());
         assertThat(event.comments()).isNotEqualTo(current.comments());
-        var doc = new WikiEditor.Document(PAGE, "new-blob", "내용", "<p>내용</p>", "sha", null);
+        var doc = new WikiEditor.Document(PAGE, "new-blob", "내용", "<p>내용</p>", "sha", null, null);
         live.documentChanged(PAGE, "base", doc);
         var update = (WikiLiveUpdates.Version) awaiting.getResult();
         assertThat(update.document()).isEqualTo("new-blob");

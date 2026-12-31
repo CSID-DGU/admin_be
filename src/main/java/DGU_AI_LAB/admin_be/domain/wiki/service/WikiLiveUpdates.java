@@ -14,7 +14,7 @@ import java.util.*;
 public class WikiLiveUpdates {
     public record Version(String cursor, String document, String comments) {}
 
-    // 캐시는 이 서비스의 잠금 안에서만 사용한다. 원문과 렌더링 결과를 합쳐 최대 8 MiB.
+    // 캐시는 이 서비스의 잠금 안에서만 사용한다. 원문과 렌더링 결과, 사진을 합쳐 최대 8 MiB.
     private final WikiDocumentCache documents = new WikiDocumentCache(Clock.systemUTC(), 8L * 1024 * 1024);
 
     private final Version initial = new Version(UUID.randomUUID().toString(), null, UUID.randomUUID().toString());

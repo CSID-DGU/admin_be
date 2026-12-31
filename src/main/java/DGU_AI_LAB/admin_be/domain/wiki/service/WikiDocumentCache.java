@@ -31,6 +31,11 @@ final class WikiDocumentCache {
         if (previous != null) used -= previous.bytes;
         if (document.blob() == null || document.source() == null || document.html() == null) return;
         long bytes = 2L * (document.source().length() + (long) document.html().length());
+        if (document.images() != null) {
+            for (var entry : document.images().entrySet()) {
+                bytes += 2L * (entry.getKey().length() + (long) entry.getValue().length());
+            }
+        }
         if (bytes > capacity) return;
         // 편집 외부에서 다른 커밋이 들어왔거나 새로 불러온 화면이 더 최신이면 잘못 덮어쓰지 않는다.
         var bases = new LinkedHashSet<String>();
