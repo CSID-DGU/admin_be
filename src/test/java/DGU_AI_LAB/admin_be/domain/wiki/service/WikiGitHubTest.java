@@ -17,6 +17,7 @@ import org.springframework.web.client.RestClient;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,12 +26,14 @@ import static org.mockito.Mockito.when;
 import static org.springframework.http.HttpMethod.*;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 @SpringBootTest
 @AutoConfigureMockMvc
 class WikiGitHubTest {
-    private static final String TOKEN = "https://github.com/login/oauth/access_token";
+    private static final String ID = "a1b2".repeat(8);
+    private static final String LINK = "https://gist.github.com/admin-one/" + ID;
+    private static final String API = "https://api.github.com/gists/" + ID;
     @Autowired WikiGitHubLinkRepository links;
     @Autowired ObjectMapper json;
     private MockRestServiceServer server;
@@ -41,7 +44,7 @@ class WikiGitHubTest {
     void setUp() {
         var builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        service = new WikiGitHubService(new GitHubDeviceClient("provi", builder.build()), links, clock);
+        service = new WikiGitHubService(new GitHubGistClient(true, builder.build(), json), links, clock);
         time(0);
     }
 
@@ -55,51 +58,28 @@ class WikiGitHubTest {
         server.verify();
     }
 
-    private void device() {
-        server.expect(requestTo("https://github.com/login/device/code")).andExpect(method(POST))
-                .andExpect(content().string("client_id=provi"))
-                .andRespond(withSuccess("""
-                    {"device_code":"server-only","user_code":"ABCD-EFGH","expires_in":900,"interval":5}
-                    """, APPLICATION_JSON));
+    private String body(String login, String code) {
+        return """
+            {"id":"%s","public":false,"owner":{"type":"User","login":"%s","id":123},
+             "files":{"gistfile1.txt":{"truncated":false,"content":"%s\\n"}}}
+            """.formatted(ID, login, code);
     }
 
-    private void token(String body) {
-        server.expect(requestTo(TOKEN)).andExpect(method(POST))
-                .andExpect(content().string("client_id=provi&device_code=server-only&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"))
+    private void gist(String body) {
+        server.expect(requestTo(API)).andExpect(method(GET)).andExpect(headerDoesNotExist("Authorization"))
                 .andRespond(withSuccess(body, APPLICATION_JSON));
-    }
-
-    private void approved(String login) {
-        token("{\"access_token\":\"private-token\"}");
-        server.expect(requestTo("https://api.github.com/user")).andExpect(method(GET))
-                .andExpect(header("Authorization", "Bearer private-token"))
-                .andRespond(withSuccess("""
-                    {"type":"User","id":123,"login":"%s","email":"private@example.com"}
-                    """.formatted(login), APPLICATION_JSON));
     }
 
     @Test
     void verifiedOwnerMustConfirmOnceAndCanUnlink() throws Exception {
-        device();
-        token("{\"error\":\"authorization_pending\"}");
-        token("{\"error\":\"slow_down\"}");
-        approved("admin-one");
         var challenge = service.start(10);
-        assertThat(json.writeValueAsString(challenge)).contains("ABCD-EFGH").doesNotContain("server-only");
         UUID id = challenge.attempt();
-        assertThatThrownBy(() -> service.poll(11, id)).isInstanceOf(BusinessException.class);
+        gist(body("admin-one", challenge.userCode()));
+        assertThat(challenge.userCode()).doesNotContain(id.toString());
+        assertThatThrownBy(() -> service.verify(11, id, LINK)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.confirm(10, id)).isInstanceOf(BusinessException.class);
-        assertThat(service.poll(10, id).login()).isNull();
-        time(5);
-        assertThat(service.poll(10, id).interval()).isEqualTo(5);
-        time(10);
-        assertThat(service.poll(10, id).interval()).isEqualTo(10);
-        time(15);
-        assertThat(service.poll(10, id).login()).isNull();
-        time(20);
-        var result = service.poll(10, id);
-        assertThat(json.writeValueAsString(result)).doesNotContain("private", "server-only", "123");
-        assertThat(result.login()).isEqualTo("admin-one");
+        var result = service.verify(10, id, LINK + "#file-gistfile1-txt");
+        assertThat(json.writeValueAsString(result)).isEqualTo("{\"login\":\"admin-one\"}");
         assertThat(service.status(10).login()).isNull();
         assertThatThrownBy(() -> service.confirm(11, id)).isInstanceOf(BusinessException.class);
         assertThat(service.confirm(10, id).login()).isEqualTo("admin-one");
@@ -112,12 +92,10 @@ class WikiGitHubTest {
 
     @Test
     void editorIgnoresForgedIdentityAndReadsTheCurrentLinkAtSaveTime() throws Exception {
-        device();
-        approved("real-owner");
-        UUID flow = service.start(10).attempt();
-        time(5);
-        service.poll(10, flow);
-        service.confirm(10, flow);
+        var challenge = service.start(10);
+        gist(body("real-owner", challenge.userCode()));
+        service.verify(10, challenge.attempt(), LINK.replace("admin-one", "real-owner"));
+        service.confirm(10, challenge.attempt());
 
         var client = RestClient.builder().baseUrl("http://127.0.0.1:18471");
         var writer = MockRestServiceServer.bindTo(client).build();
@@ -148,42 +126,95 @@ class WikiGitHubTest {
 
     @Test
     void githubIdCannotBeClaimedTwiceEvenIfRenamed() {
-        device();
-        approved("admin-one");
-        device();
-        approved("admin-renamed");
-        var first = service.start(10).attempt();
-        time(5);
-        service.poll(10, first);
-        service.confirm(10, first);
-        var next = service.start(11).attempt();
-        time(10);
-        service.poll(11, next);
-        assertThatThrownBy(() -> service.confirm(11, next)).isInstanceOf(BusinessException.class)
+        var first = service.start(10);
+        var next = service.start(11);
+        gist(body("admin-one", first.userCode()));
+        gist(body("renamed", next.userCode()));
+        service.verify(10, first.attempt(), LINK);
+        service.confirm(10, first.attempt());
+        service.verify(11, next.attempt(), LINK.replace("admin-one","renamed"));
+        assertThatThrownBy(() -> service.confirm(11, next.attempt())).isInstanceOf(BusinessException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.GITHUB_LINK_CONFLICT);
         assertThat(links.count()).isOne();
     }
 
     @Test
-    void cancelledDeniedOrExpiredAttemptsCannotBeReused() {
-        device();
-        device();
-        token("{\"error\":\"access_denied\"}");
-        device();
-        approved("valid-user");
-        var cancelled = service.start(10).attempt();
-        service.cancel(10, cancelled);
-        assertThatThrownBy(() -> service.poll(10, cancelled)).isInstanceOf(BusinessException.class);
-        var denied = service.start(10).attempt();
-        time(5);
-        assertThatThrownBy(() -> service.poll(10, denied)).isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.GITHUB_LINK_DENIED);
-        assertThatThrownBy(() -> service.confirm(10, denied)).isInstanceOf(BusinessException.class);
-        var expired = service.start(10).attempt();
-        time(10);
-        service.poll(10, expired);
-        time(905);
-        assertThatThrownBy(() -> service.confirm(10, expired)).isInstanceOf(BusinessException.class);
+    void attemptsExpireAndCancelOrReissueInvalidatesEarlierCode() {
+        var cancelled = service.start(10);
+        service.cancel(10, cancelled.attempt());
+        assertThatThrownBy(() -> service.verify(10, cancelled.attempt(), LINK)).isInstanceOf(BusinessException.class);
+        var stale = service.start(10);
+        var latest = service.start(10);
+        assertThat(latest.userCode()).isNotEqualTo(stale.userCode());
+        assertThatThrownBy(() -> service.verify(10, stale.attempt(), LINK)).isInstanceOf(BusinessException.class);
+        gist(body("admin-one", stale.userCode()));
+        gist(body("admin-one", latest.userCode()));
+        reject(latest, LINK, ErrorCode.GITHUB_GIST_CONTENT);
+        reject(latest, LINK, ErrorCode.GITHUB_LINK_WAIT);
+        time(3);
+        service.verify(10, latest.attempt(), LINK);
+        time(latest.expiresIn());
+        assertThatThrownBy(() -> service.confirm(10, latest.attempt())).isInstanceOf(BusinessException.class);
         assertThat(links.count()).isZero();
+    }
+
+    @Test
+    void onlyExactGistLinksAreAcceptedWithoutContactingOtherServers() {
+        var flow = service.start(10);
+        int seconds = 0;
+        for (String url : new String[]{LINK.replace("https:", "http:"), LINK.replace(".com/", ".com.test/"),
+                LINK.replace("github.com/", "github.com@elsewhere.invalid/"), LINK + "/raw", LINK + "?key=abc",
+                "https://example.invalid/gist", LINK.replace("admin-one","..")}) {
+            time(seconds += 3);
+            reject(flow, url, ErrorCode.GITHUB_GIST_URL);
+        }
+    }
+
+    @Test
+    void publicGistRequiresNewCodeAndInvalidFilesNeverLink() {
+        var first = service.start(10);
+        var text = body("admin-one", first.userCode());
+        gist(text.replace("public\":false", "public\":true"));
+        gist(text.replace("admin-one","other"));
+        gist(text.replace("\"truncated\":false", "\"truncated\":true"));
+        gist(text.replace("\"files\":{", "\"files\":{\"extra\":{},"));
+        gist(text.replace(ID, "0".repeat(32)));
+        reject(first, LINK, ErrorCode.GITHUB_GIST_PUBLIC);
+        reject(first, LINK, ErrorCode.GITHUB_LINK_EXPIRED);
+        var next = service.start(10);
+        time(3);
+        reject(next, LINK, ErrorCode.GITHUB_GIST_URL);
+        time(6);
+        reject(next, LINK, ErrorCode.GITHUB_GIST_CONTENT);
+        time(9);
+        reject(next, LINK, ErrorCode.GITHUB_GIST_CONTENT);
+        time(12);
+        reject(next, LINK, ErrorCode.GITHUB_GIST_URL);
+        assertThat(links.count()).isZero();
+    }
+
+    @Test
+    void errorsAndOversizedGistsDoNotLeakDataOrCreateLinks() {
+        var flow = service.start(10);
+        server.expect(requestTo(API)).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        server.expect(requestTo(API)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        server.expect(requestTo(API)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        gist("x".repeat(150000));
+        gist("not JSON");
+        reject(flow, LINK, ErrorCode.GITHUB_GIST_NOT_FOUND);
+        time(3);
+        reject(flow, LINK, ErrorCode.GITHUB_GIST_LIMIT);
+        time(6);
+        reject(flow, LINK, ErrorCode.GITHUB_UNAVAILABLE);
+        time(9);
+        reject(flow, LINK, ErrorCode.GITHUB_GIST_CONTENT);
+        time(12);
+        reject(flow, LINK, ErrorCode.GITHUB_UNAVAILABLE);
+        assertThat(links.count()).isZero();
+    }
+
+    private void reject(WikiGitHubService.Challenge flow, String url, ErrorCode error) {
+        assertThatThrownBy(() -> service.verify(10, flow.attempt(), url))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(error);
     }
 }

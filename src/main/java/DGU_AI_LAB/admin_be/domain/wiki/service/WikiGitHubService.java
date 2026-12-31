@@ -18,37 +18,35 @@ import static DGU_AI_LAB.admin_be.error.ErrorCode.*;
 @Service
 public class WikiGitHubService {
     public record Status(boolean enabled, String login) {}
-    public record Challenge(UUID attempt, String userCode, int expiresIn, int interval) {}
-    public record Progress(String login, int interval) {}
+    public record Challenge(UUID attempt, String userCode, int expiresIn) {}
+    public record Verified(String login) {}
 
-    // 단일 백엔드에서만 잠깐 유지한다. 서버가 재시작되면 진행 중인 인증만 다시 시작한다.
+    private static final int LIFETIME_SECONDS = 600;
+
+    // 공개할 수 있는 일회용 코드와 Provi에서 사용하는 요청 ID는 서로 독립적이다.
     private static final class Pending {
         final UUID attempt = UUID.randomUUID();
+        final String code = "provi-wiki-" + UUID.randomUUID();
         final Instant expires;
-        volatile Instant nextPoll;
-        int interval;
-        String deviceCode;
-        GitHubDeviceClient.Profile profile;
+        GitHubGistClient.Profile profile;
 
-        Pending(GitHubDeviceClient.Device device, Instant now) {
-            deviceCode = device.deviceCode();
-            expires = now.plusSeconds(device.expiresIn());
-            interval = device.interval();
-            nextPoll = now.plusSeconds(interval);
+        Pending(Instant now) {
+            expires = now.plusSeconds(LIFETIME_SECONDS);
         }
     }
 
     private final ConcurrentHashMap<Long, Pending> pending = new ConcurrentHashMap<>();
-    private final GitHubDeviceClient github;
+    private final ConcurrentHashMap<Long, Instant> nextCheck = new ConcurrentHashMap<>();
+    private final GitHubGistClient github;
     private final WikiGitHubLinkRepository links;
     private final Clock clock;
 
     @Autowired
-    WikiGitHubService(GitHubDeviceClient github, WikiGitHubLinkRepository links) {
+    WikiGitHubService(GitHubGistClient github, WikiGitHubLinkRepository links) {
         this(github, links, Clock.systemUTC());
     }
 
-    WikiGitHubService(GitHubDeviceClient github, WikiGitHubLinkRepository links, Clock clock) {
+    WikiGitHubService(GitHubGistClient github, WikiGitHubLinkRepository links, Clock clock) {
         this.github = github;
         this.links = links;
         this.clock = clock;
@@ -59,36 +57,33 @@ public class WikiGitHubService {
     }
 
     public Challenge start(long userId) {
+        if (!github.enabled()) throw new BusinessException(GITHUB_UNAVAILABLE);
         if (links.existsById(userId)) throw new BusinessException(GITHUB_LINK_CONFLICT);
-        var old = pending.get(userId);
-        if (old != null && clock.instant().isBefore(old.nextPoll)) throw new BusinessException(GITHUB_LINK_WAIT);
-        var device = github.begin();
-        var flow = new Pending(device, clock.instant());
+        var flow = new Pending(clock.instant());
         pending.put(userId, flow);
-        return new Challenge(flow.attempt, device.userCode(), device.expiresIn(), flow.interval);
+        return new Challenge(flow.attempt, flow.code, LIFETIME_SECONDS);
     }
 
-    public Progress poll(long userId, UUID attempt) {
+    public Verified verify(long userId, UUID attempt, String url) {
         Pending flow = current(userId, attempt);
         synchronized (flow) {
-            if (flow.profile != null) return new Progress(flow.profile.login(), 0);
-            if (clock.instant().isBefore(flow.nextPoll)) return new Progress(null, flow.interval);
-            GitHubDeviceClient.Poll result;
+            if (flow.profile != null) return new Verified(flow.profile.login());
+            Instant now = clock.instant();
+            nextCheck.compute(userId, (key, next) -> {
+                if (next != null && now.isBefore(next)) throw new BusinessException(GITHUB_LINK_WAIT);
+                return now.plusSeconds(3);
+            });
+            GitHubGistClient.Profile profile;
             try {
-                result = github.poll(flow.deviceCode);
+                profile = github.verify(url, flow.code);
             } catch (BusinessException e) {
-                pending.remove(userId, flow);
+                if (e.getErrorCode() == GITHUB_GIST_PUBLIC) pending.remove(userId, flow);
                 throw e;
             }
+            // GitHub 응답을 기다리는 도중 취소, 재발급, 만료된 요청은 무효다.
             current(userId, attempt);
-            if (result.profile() == null) {
-                flow.interval += result.backoff();
-                flow.nextPoll = clock.instant().plusSeconds(flow.interval);
-                return new Progress(null, flow.interval);
-            }
-            flow.deviceCode = null;
-            flow.profile = result.profile();
-            return new Progress(flow.profile.login(), 0);
+            flow.profile = profile;
+            return new Verified(profile.login());
         }
     }
 
@@ -128,6 +123,8 @@ public class WikiGitHubService {
 
     @Scheduled(fixedDelay = 60000)
     void expire() {
-        pending.values().removeIf(flow -> !clock.instant().isBefore(flow.expires));
+        Instant now = clock.instant();
+        pending.values().removeIf(flow -> !now.isBefore(flow.expires));
+        nextCheck.values().removeIf(next -> !now.isBefore(next));
     }
 }
