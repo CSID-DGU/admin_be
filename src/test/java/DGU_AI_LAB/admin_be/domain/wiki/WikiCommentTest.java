@@ -169,6 +169,19 @@ class WikiCommentTest {
         call(first, get(docs).param("page", PAGE), null, 503);
     }
 
+    @Test
+    void gitHubLinkIsPrivateAndFailClosedWithoutOAuthConfig() throws Exception {
+        String github = "/api/admin/wiki/github";
+        mvc.perform(get(github)).andExpect(status().isUnauthorized());
+        call(account(3, "일반", Role.USER), get(github), null, 403);
+        call(account(4, "LAB", Role.LAB_ADMIN), post(github + "/attempts"), null, 403);
+        assertThat(call(first, get(github), null, 200).path("enabled").asBoolean()).isFalse();
+        call(first, post(github + "/attempts"), Map.of("githubId", 5, "login", "spoof"), 503);
+        call(first, post(github + "/attempts/" + java.util.UUID.randomUUID() + "/confirm"),
+                Map.of("githubId", 5, "userId", second.getUserId()), 410);
+        call(first, delete(github), null, 204);
+    }
+
     private Map<String,Object> createRequest() {
         return Map.of("page", PAGE, "anchor", ANCHOR, "content", "첫 댓글",
                 "authorId", second.getUserId(), "authorName", "다른 관리자");

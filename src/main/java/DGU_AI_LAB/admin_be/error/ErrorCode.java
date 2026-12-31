@@ -51,6 +51,11 @@ public enum ErrorCode {
      */
     CONFLICT(HttpStatus.CONFLICT, "이미 존재하는 리소스입니다."),
     WIKI_COMMENT_CONFLICT(HttpStatus.CONFLICT, "댓글이 변경되었거나 이미 해결되었습니다. 새로고침 후 다시 확인해 주세요."),
+    GITHUB_LINK_CONFLICT(HttpStatus.CONFLICT, "이미 연결된 계정입니다. 기존 연결을 해제한 뒤 다시 시도해 주세요."),
+    GITHUB_LINK_EXPIRED(HttpStatus.GONE, "연결 요청이 만료되었습니다. 다시 시작해 주세요."),
+    GITHUB_LINK_DENIED(HttpStatus.BAD_REQUEST, "GitHub에서 인증을 취소했습니다."),
+    GITHUB_LINK_WAIT(HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 요청해 주세요."),
+    GITHUB_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "GitHub 계정을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."),
 
     /**
      * 413 Payload Too Large

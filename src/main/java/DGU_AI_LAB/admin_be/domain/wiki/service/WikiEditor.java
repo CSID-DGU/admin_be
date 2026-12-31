@@ -1,11 +1,13 @@
 package DGU_AI_LAB.admin_be.domain.wiki.service;
 
 import DGU_AI_LAB.admin_be.domain.wiki.dto.WikiComments;
+import DGU_AI_LAB.admin_be.domain.wiki.repository.WikiGitHubLinkRepository;
 import DGU_AI_LAB.admin_be.global.auth.CustomUserDetails;
 import DGU_AI_LAB.admin_be.global.config.RuntimeModeProperties;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -28,20 +30,32 @@ public class WikiEditor {
             @NotBlank @Size(max = 256000) String source,
             @Size(max = 100) String summary) {}
     public record Document(String page, String blob, String source, String html, String commit, String message) {}
-    private record Save(String page, String base, String source, String summary, Long userId, String name) {}
+    private record Save(String page, String base, String source, String summary, Long userId, String name,
+                        Long githubId, String githubLogin) {}
 
     private final RestClient client;
     private final WikiLiveUpdates updates;
+    private final WikiGitHubLinkRepository links;
     private final boolean enabled;
 
+    @Autowired
     public WikiEditor(@Value("${wiki.editor.enabled:false}") boolean enabled,
-                      RuntimeModeProperties mode, WikiLiveUpdates updates) {
-        this.enabled = enabled && !mode.shadow();
+                      RuntimeModeProperties mode, WikiLiveUpdates updates, WikiGitHubLinkRepository links) {
+        this(enabled && !mode.shadow(), updates, links, client());
+    }
+
+    WikiEditor(boolean enabled, WikiLiveUpdates updates, WikiGitHubLinkRepository links, RestClient client) {
+        this.links = links;
+        this.enabled = enabled;
         this.updates = updates;
+        this.client = client;
+    }
+
+    private static RestClient client() {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build());
         factory.setReadTimeout(Duration.ofSeconds(55));
-        this.client = RestClient.builder().requestFactory(factory).baseUrl("http://127.0.0.1:18471").build();
+        return RestClient.builder().requestFactory(factory).baseUrl("http://127.0.0.1:18471").build();
     }
 
     public ResponseEntity<Document> read(String page) {
@@ -53,8 +67,10 @@ public class WikiEditor {
     }
 
     public ResponseEntity<Document> save(Change change, CustomUserDetails actor) {
+        var link = links.findById(actor.getUserId()).orElse(null);
         ResponseEntity<Document> response = send("/save", new Save(change.page(), change.base(),
-                change.source(), change.summary(), actor.getUserId(), actor.getName()));
+                change.source(), change.summary(), actor.getUserId(), actor.getName(),
+                link == null ? null : link.getGithubId(), link == null ? null : link.getLogin()));
         if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
             updates.documentChanged(change.page(), response.getBody().blob());
         }
