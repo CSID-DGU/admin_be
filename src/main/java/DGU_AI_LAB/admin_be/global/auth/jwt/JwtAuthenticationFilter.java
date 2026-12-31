@@ -95,12 +95,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         objectMapper.writeValue(response.getWriter(), ErrorResponse.of(errorCode));
     }
 
+    // 긴 폴링의 응답도 새 서블릿 디스패치다. 그사이에 권한이 회수되었으면 결과를 보내지 않는다.
+    @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        return false;
+    }
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         // 라우팅·Spring Security와 같은 풀린(퍼센트 디코딩된) 경로로 판정한다(InternalTokenFilter와 같은 이유).
         String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
         log.debug("[JwtAuthFilter] 현재 요청 URI = {}", path);
 
+        if (isAsyncDispatch(request) && !"/api/admin/wiki/live".equals(path)) return true;
         return SecurityWhitelist.isUnprotected(path, pathMatcher);
     }
 
