@@ -2,6 +2,7 @@ package DGU_AI_LAB.admin_be.domain.wiki;
 
 import DGU_AI_LAB.admin_be.domain.users.entity.Role;
 import DGU_AI_LAB.admin_be.domain.wiki.service.WikiLiveUpdates;
+import DGU_AI_LAB.admin_be.domain.wiki.service.WikiEditor;
 import DGU_AI_LAB.admin_be.domain.users.entity.User;
 import DGU_AI_LAB.admin_be.domain.users.repository.UserRepository;
 import DGU_AI_LAB.admin_be.global.auth.jwt.JwtProvider;
@@ -139,8 +140,17 @@ class WikiCommentTest {
         mvc.perform(asyncDispatch(pending)).andExpect(status().isOk());
         assertThat(live.watch(PAGE, current.cursor()).getResult()).isEqualTo(event);
         var awaiting = live.watch(PAGE, event.cursor());
-        live.documentChanged(PAGE, "new-blob");
-        assertThat(((WikiLiveUpdates.Version) awaiting.getResult()).document()).isEqualTo("new-blob");
+        assertThat(event.comments()).isNotEqualTo(current.comments());
+        var doc = new WikiEditor.Document(PAGE, "new-blob", "내용", "<p>내용</p>", "sha", null);
+        live.documentChanged(PAGE, "base", doc);
+        var update = (WikiLiveUpdates.Version) awaiting.getResult();
+        assertThat(update.document()).isEqualTo("new-blob");
+        assertThat(update.comments()).isEqualTo(event.comments());
+        assertThat(live.saved(PAGE, "base", update.document())).isEqualTo(doc);
+        live.commentsChanged(PAGE);
+        var comment = (WikiLiveUpdates.Version) live.watch(PAGE, update.cursor()).getResult();
+        assertThat(comment.document()).isEqualTo("new-blob");
+        assertThat(comment.comments()).isNotEqualTo(update.comments());
     }
 
     @Test

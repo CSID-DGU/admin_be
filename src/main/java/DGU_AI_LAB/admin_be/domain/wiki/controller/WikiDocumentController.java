@@ -29,8 +29,10 @@ public class WikiDocumentController {
 
     @GetMapping("/document")
     public ResponseEntity<WikiEditor.Document> read(
-            @RequestParam @Size(max = 500) @Pattern(regexp = WikiComments.PAGE) String page) {
-        return editor.read(page);
+            @RequestParam @Size(max = 500) @Pattern(regexp = WikiComments.PAGE) String page,
+            @RequestParam(required = false) @Pattern(regexp = "[0-9a-f]{40}") String base,
+            @RequestParam(required = false) @Pattern(regexp = "[0-9a-f]{40}") String version) {
+        return editor.read(page, base, version);
     }
 
     @PostMapping("/document/preview")
