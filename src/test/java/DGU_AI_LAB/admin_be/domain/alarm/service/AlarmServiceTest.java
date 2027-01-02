@@ -241,6 +241,13 @@ class AlarmServiceTest {
             assertThat(queued.get(2).getMessage()).isEqualTo("홈 삭제 실패");
         }
 
+        @Test
+        void diskNoticeSkipsReceiptButSendsMailAndDm() {
+            alarmService.notifyUser("홍길동", "hong@dgu.ac.kr", "제목", "안내", false);
+            verify(mailSender).send(any(SimpleMailMessage.class));
+            assertThat(allQueued(1).get(0).getType()).isEqualTo(SlackMessageDto.MessageType.DM);
+        }
+
         private List<SlackMessageDto> allQueued(int count) {
             ArgumentCaptor<SlackMessageDto> captor = ArgumentCaptor.forClass(SlackMessageDto.class);
             verify(listOperations, times(count)).rightPush(eq(QUEUE_KEY), captor.capture());
