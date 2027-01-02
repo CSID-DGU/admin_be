@@ -62,9 +62,14 @@ public class AlarmService {
      * @return 메일이 나갔으면 true. 호출부가 실패를 보고 다시 보내거나 중복 표시를 풀 수 있게 한다.
      */
     public boolean notifyUser(String username, String email, String subject, String body) {
+        return notifyUser(username, email, subject, body, true);
+    }
+
+    // 디스크 상태 전이는 별도 관리자 알림 정책을 사용한다.
+    boolean notifyUser(String username, String email, String subject, String body, boolean logReceipt) {
         try {
             queue.dm(username, email, body);
-            return mailUser(username, email, subject, body);
+            return mailUser(username, email, subject, body, logReceipt);
         } catch (Exception e) {
             log.error("사용자 안내 전송 실패", e);
             return false;
@@ -73,7 +78,12 @@ public class AlarmService {
 
     /** 메일만 보내는 안내(접속 정보처럼 DM으로 보내지 않는 것). 발송 기록 규칙은 {@link #notifyUser}와 같다. */
     public boolean mailUser(String username, String email, String subject, String body) {
+        return mailUser(username, email, subject, body, true);
+    }
+
+    private boolean mailUser(String username, String email, String subject, String body, boolean logReceipt) {
         if (mailer.send(email, subject, body)) {
+            if (!logReceipt) return true;
             queue.channel(render("notification.monitor.log", username, email, subject),
                     channels.notiChannelId(), channels.notiWebhookUrl());
             return true;

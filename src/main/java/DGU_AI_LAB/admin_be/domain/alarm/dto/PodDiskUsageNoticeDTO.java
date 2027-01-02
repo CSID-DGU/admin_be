@@ -26,9 +26,18 @@ public record PodDiskUsageNoticeDTO(
 
         @Size(max = 10)
         @Schema(description = "많이 쓰는 폴더(큰 것부터)")
-        List<@Valid DirUsage> topDirs
+        List<@Valid DirUsage> topDirs,
+
+        @Schema(description = "직전 단계. 최초 경고와 기존 점검기는 생략 가능")
+        Level previousLevel
 ) {
-    public enum Level { WARNING, CRITICAL }
+    // 기존 점검기의 WARNING(70%)과 호환한다.
+    public enum Level {
+        NORMAL("정상"), WARNING("주의"), ALERT("경고"), CRITICAL("긴급");
+
+        public final String label;
+        Level(String label) { this.label = label; }
+    }
 
     public record DirUsage(
             @NotBlank @Size(max = 300) String path,
